@@ -245,6 +245,11 @@ func (h *Host) loadVoiceDevicesAsync(panel *overlay.VoicePanel) {
 		return
 	}
 	h.autoVoice.devicesLoading = true
+	if panel != nil && h.activeOverlayComp == panel {
+		prev := panel.State()
+		panel.SetState(h.buildVoicePanelState(prev.Status, prev.StatusErr))
+		h.redraw()
+	}
 	owner := h.session
 	go func() {
 		devices, err := lister.ListInputDevices(ctx)
@@ -273,7 +278,8 @@ func (h *Host) applyLoadedVoiceDevices(seq uint64, devices []voice.InputDevice, 
 		h.autoVoice.deviceListErr = ""
 	}
 	if panel != nil && h.activeOverlayComp == panel {
-		panel.SetState(h.buildVoicePanelState("", false))
+		prev := panel.State()
+		panel.SetState(h.buildVoicePanelState(prev.Status, prev.StatusErr))
 		h.redraw()
 	}
 }
@@ -322,7 +328,7 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 	}
 }
 
-func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnnotation bool) overlay.VoicePanelCallbacks {
+func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel) overlay.VoicePanelCallbacks {
 	return overlay.VoicePanelCallbacks{
 		OnToggleVoice: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceEnabled(enable, false)
@@ -338,10 +344,14 @@ func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnno
 				p = *panelRef
 			}
 			h.loadVoiceDevicesAsync(p)
+			if p != nil {
+				prev := p.State()
+				return h.buildVoicePanelState(prev.Status, prev.StatusErr)
+			}
 			return h.buildVoicePanelState("", false)
 		},
 		OnSelectDevice: func(deviceID string) overlay.VoiceState {
-			msg, isErr := h.applyVoiceInputDevice(deviceID, emitDeviceAnnotation)
+			msg, isErr := h.applyVoiceInputDevice(deviceID, false)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnOpenModels: func() {
@@ -354,14 +364,15 @@ func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnno
 
 func (h *Host) openVoicePanel() {
 	var panel *overlay.VoicePanel
-	panel = overlay.NewVoicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, false))
-	h.showCardOverlay(panel, 72, 74)
+	panel = overlay.NewVoicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel))
+	h.showCardOverlay(panel, 80, 84)
+	h.loadVoiceDevicesAsync(panel)
 }
 
 func (h *Host) openVoiceDevicePicker() {
 	var panel *overlay.VoicePanel
-	panel = overlay.NewVoiceDevicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, true))
-	h.showCardOverlay(panel, 72, 74)
+	panel = overlay.NewVoiceDevicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel))
+	h.showCardOverlay(panel, 80, 84)
 	h.loadVoiceDevicesAsync(panel)
 }
 

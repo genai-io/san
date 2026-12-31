@@ -46,19 +46,18 @@ type VoicePanelCallbacks struct {
 
 type VoicePanel struct {
 	tui.Node
-	state            VoiceState
-	cb               VoicePanelCallbacks
-	selected         int
-	pickingDevice    bool
-	directDeviceMode bool
-	deviceSelected   int
-	deviceScroll     int
-	visibleDevices   int
-	focused          bool
-	firstRowY        int
+	state           VoiceState
+	cb              VoicePanelCallbacks
+	selected        int
+	deviceScroll    int
+	visibleDevices  int
+	lastViewportH   int
+	autoFocusDevice bool
+	focused         bool
+	rowY            map[int]int
 }
 
-const voiceRowCount = 3
+const voiceToggleCount = 2
 
 func NewVoicePanel(state VoiceState, cb VoicePanelCallbacks) *VoicePanel {
 	return &VoicePanel{
@@ -67,23 +66,37 @@ func NewVoicePanel(state VoiceState, cb VoicePanelCallbacks) *VoicePanel {
 	}
 }
 
-// NewVoiceDevicePanel opens the Voice card directly in microphone selection mode.
+// NewVoiceDevicePanel opens the unified Voice card pre-focused on the active
+// microphone row so users can pick an input in one glance without nested menus.
 func NewVoiceDevicePanel(state VoiceState, cb VoicePanelCallbacks) *VoicePanel {
 	p := &VoicePanel{
-		state:            state,
-		cb:               cb,
-		selected:         2,
-		pickingDevice:    true,
-		directDeviceMode: true,
+		state:           state,
+		cb:              cb,
+		autoFocusDevice: !state.DevicesLoaded,
 	}
-	p.syncDeviceSelection()
+	p.focusActiveDevice()
 	return p
+}
+
+func (p *VoicePanel) applyUpdatedState(state VoiceState) {
+	p.state = state
+	total := p.totalRows()
+	if p.selected >= total {
+		p.selected = max(0, total-1)
+	}
+	p.clampDeviceScroll()
+	p.Changed()
 }
 
 func (p *VoicePanel) SetState(state VoiceState) {
 	p.state = state
-	p.syncDeviceSelection()
-	p.Changed()
+	if p.autoFocusDevice && state.DevicesLoaded {
+		p.autoFocusDevice = false
+		p.focusActiveDevice()
+		p.Changed()
+		return
+	}
+	p.applyUpdatedState(state)
 }
 
 func (p *VoicePanel) State() VoiceState { return p.state }
@@ -112,30 +125,37 @@ func (p *VoicePanel) deviceOptions() []VoiceDeviceOption {
 	return opts
 }
 
-func (p *VoicePanel) syncDeviceSelection() {
+func (p *VoicePanel) totalRows() int {
+	return voiceToggleCount + len(p.deviceOptions())
+}
+
+func (p *VoicePanel) focusActiveDevice() {
 	opts := p.deviceOptions()
 	for i, opt := range opts {
 		if opt.ID == p.state.InputDevice {
-			p.deviceSelected = i
+			p.selected = voiceToggleCount + i
+			p.clampDeviceScroll()
 			return
 		}
 	}
-	if p.deviceSelected >= len(opts) {
-		p.deviceSelected = 0
-	}
+	p.selected = voiceToggleCount
+	p.clampDeviceScroll()
 }
 
 func (p *VoicePanel) clampDeviceScroll() {
-	if p.visibleDevices <= 0 {
+	opts := p.deviceOptions()
+	if p.visibleDevices <= 0 || len(opts) <= p.visibleDevices {
 		p.deviceScroll = 0
 		return
 	}
-	opts := p.deviceOptions()
-	if p.deviceSelected < p.deviceScroll {
-		p.deviceScroll = p.deviceSelected
-	}
-	if p.deviceSelected >= p.deviceScroll+p.visibleDevices {
-		p.deviceScroll = p.deviceSelected - p.visibleDevices + 1
+	if p.selected >= voiceToggleCount {
+		devIdx := p.selected - voiceToggleCount
+		if devIdx < p.deviceScroll {
+			p.deviceScroll = devIdx
+		}
+		if devIdx >= p.deviceScroll+p.visibleDevices {
+			p.deviceScroll = devIdx - p.visibleDevices + 1
+		}
 	}
 	maxScroll := max(0, len(opts)-p.visibleDevices)
 	if p.deviceScroll > maxScroll {
@@ -146,31 +166,18 @@ func (p *VoicePanel) clampDeviceScroll() {
 	}
 }
 
-func (p *VoicePanel) enterDevicePicker() {
-	p.pickingDevice = true
-	if p.cb.OnLoadDevices != nil {
-		p.state = p.cb.OnLoadDevices()
+func (p *VoicePanel) moveSelection(delta int) {
+	total := p.totalRows()
+	if total == 0 {
+		return
 	}
-	p.syncDeviceSelection()
+	p.autoFocusDevice = false
+	p.selected = (p.selected + delta + total) % total
 	p.clampDeviceScroll()
 	p.Changed()
 }
 
-func (p *VoicePanel) exitDevicePicker() {
-	if p.directDeviceMode {
-		if p.cb.OnClose != nil {
-			p.cb.OnClose()
-		}
-		return
-	}
-	p.pickingDevice = false
-	p.Changed()
-}
-
 func (p *VoicePanel) HandleKey(k term.KeyEvent) bool {
-	if p.pickingDevice {
-		return p.handleDeviceKey(k)
-	}
 	switch k.Code {
 	case term.KeyEscape:
 		if p.cb.OnClose != nil {
@@ -178,17 +185,10 @@ func (p *VoicePanel) HandleKey(k term.KeyEvent) bool {
 		}
 		return true
 	case term.KeyUp:
-		p.selected = (p.selected - 1 + voiceRowCount) % voiceRowCount
-		p.Changed()
+		p.moveSelection(-1)
 		return true
 	case term.KeyDown:
-		p.selected = (p.selected + 1) % voiceRowCount
-		p.Changed()
-		return true
-	case term.KeyRight:
-		if p.selected == 2 {
-			p.enterDevicePicker()
-		}
+		p.moveSelection(1)
 		return true
 	case term.KeyEnter:
 		p.activateSelected()
@@ -202,12 +202,16 @@ func (p *VoicePanel) HandleKey(k term.KeyEvent) bool {
 			p.activateSelected()
 			return true
 		case 'k':
-			p.selected = (p.selected - 1 + voiceRowCount) % voiceRowCount
-			p.Changed()
+			p.moveSelection(-1)
 			return true
 		case 'j':
-			p.selected = (p.selected + 1) % voiceRowCount
-			p.Changed()
+			p.moveSelection(1)
+			return true
+		case 'r', 'R':
+			if p.cb.OnLoadDevices != nil {
+				p.autoFocusDevice = false
+				p.applyUpdatedState(p.cb.OnLoadDevices())
+			}
 			return true
 		case 'q':
 			if p.cb.OnClose != nil {
@@ -224,148 +228,55 @@ func (p *VoicePanel) HandleKey(k term.KeyEvent) bool {
 	return true
 }
 
-func (p *VoicePanel) handleDeviceKey(k term.KeyEvent) bool {
-	opts := p.deviceOptions()
-	count := len(opts)
-	switch k.Code {
-	case term.KeyEscape:
-		p.exitDevicePicker()
-		return true
-	case term.KeyLeft:
-		if !p.directDeviceMode {
-			p.exitDevicePicker()
-		}
-		return true
-	case term.KeyUp:
-		if count > 0 {
-			p.deviceSelected = (p.deviceSelected - 1 + count) % count
-			p.clampDeviceScroll()
-			p.Changed()
-		}
-		return true
-	case term.KeyDown:
-		if count > 0 {
-			p.deviceSelected = (p.deviceSelected + 1) % count
-			p.clampDeviceScroll()
-			p.Changed()
-		}
-		return true
-	case term.KeyEnter:
-		p.commitSelectedDevice()
-		return true
-	case term.KeyRune:
-		if k.Mod.Has(term.ModCtrl) || k.Mod.Has(term.ModAlt) {
-			return true
-		}
-		switch k.Rune {
-		case ' ':
-			p.commitSelectedDevice()
-			return true
-		case 'k':
-			if count > 0 {
-				p.deviceSelected = (p.deviceSelected - 1 + count) % count
-				p.clampDeviceScroll()
-				p.Changed()
-			}
-			return true
-		case 'j':
-			if count > 0 {
-				p.deviceSelected = (p.deviceSelected + 1) % count
-				p.clampDeviceScroll()
-				p.Changed()
-			}
-			return true
-		case 'r', 'R':
-			if p.cb.OnLoadDevices != nil {
-				p.state = p.cb.OnLoadDevices()
-				p.syncDeviceSelection()
-				p.Changed()
-			}
-			return true
-		case 'q':
-			p.exitDevicePicker()
-			return true
-		}
-	}
-	return true
-}
-
-func (p *VoicePanel) commitSelectedDevice() {
-	opts := p.deviceOptions()
-	if p.deviceSelected < 0 || p.deviceSelected >= len(opts) {
-		return
-	}
-	chosen := opts[p.deviceSelected]
-	if p.cb.OnSelectDevice != nil {
-		p.state = p.cb.OnSelectDevice(chosen.ID)
-	} else {
-		p.state.InputDevice = chosen.ID
-		p.state.InputDeviceLabel = chosen.Label
-	}
-	p.exitDevicePicker()
-}
-
 func (p *VoicePanel) activateSelected() {
+	p.autoFocusDevice = false
 	switch p.selected {
 	case 0:
 		if p.cb.OnToggleVoice != nil {
-			p.state = p.cb.OnToggleVoice(!p.state.Enabled)
-			p.Changed()
+			p.applyUpdatedState(p.cb.OnToggleVoice(!p.state.Enabled))
 		}
 	case 1:
 		if p.cb.OnToggleSpeak != nil {
-			p.state = p.cb.OnToggleSpeak(!p.state.Speak)
+			p.applyUpdatedState(p.cb.OnToggleSpeak(!p.state.Speak))
+		}
+	default:
+		devIdx := p.selected - voiceToggleCount
+		opts := p.deviceOptions()
+		if devIdx < 0 || devIdx >= len(opts) {
+			return
+		}
+		chosen := opts[devIdx]
+		if p.cb.OnSelectDevice != nil {
+			p.applyUpdatedState(p.cb.OnSelectDevice(chosen.ID))
+		} else {
+			p.state.InputDevice = chosen.ID
+			p.state.InputDeviceLabel = chosen.Label
 			p.Changed()
 		}
-	case 2:
-		p.enterDevicePicker()
 	}
 }
 
 func (p *VoicePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
-	if p.pickingDevice {
-		opts := p.deviceOptions()
-		count := len(opts)
-		if e.Type == term.MouseWheel && count > 0 {
-			if e.WheelDelta < 0 {
-				p.deviceSelected = max(0, p.deviceSelected-1)
-			} else {
-				p.deviceSelected = min(count-1, p.deviceSelected+1)
-			}
-			p.clampDeviceScroll()
-			p.Changed()
-			return tui.MouseResult{Handled: true}
-		}
-		if e.Type == term.MousePress && e.Button == term.MouseLeft {
-			idx := p.deviceScroll + (e.Y - p.firstRowY)
-			if e.Y >= p.firstRowY && idx >= 0 && idx < count && (p.visibleDevices == 0 || e.Y < p.firstRowY+p.visibleDevices) {
-				if p.deviceSelected == idx {
-					p.commitSelectedDevice()
-				} else {
-					p.deviceSelected = idx
-					p.clampDeviceScroll()
-					p.Changed()
-				}
-			}
-		}
-		return tui.MouseResult{Handled: true}
-	}
-	if e.Type == term.MouseWheel {
+	total := p.totalRows()
+	if e.Type == term.MouseWheel && total > 0 {
+		p.autoFocusDevice = false
 		if e.WheelDelta < 0 {
 			p.selected = max(0, p.selected-1)
 		} else {
-			p.selected = min(voiceRowCount-1, p.selected+1)
+			p.selected = min(total-1, p.selected+1)
 		}
+		p.clampDeviceScroll()
 		p.Changed()
 		return tui.MouseResult{Handled: true}
 	}
 	if e.Type == term.MousePress && e.Button == term.MouseLeft {
-		idx := e.Y - p.firstRowY
-		if idx >= 0 && idx < voiceRowCount {
+		if idx, ok := p.rowY[e.Y]; ok && idx >= 0 && idx < total {
+			p.autoFocusDevice = false
 			if p.selected == idx {
 				p.activateSelected()
 			} else {
 				p.selected = idx
+				p.clampDeviceScroll()
 				p.Changed()
 			}
 			return tui.MouseResult{Handled: true}
@@ -374,241 +285,225 @@ func (p *VoicePanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 	return tui.MouseResult{Handled: true}
 }
 
-func (p *VoicePanel) currentDeviceSummary() string {
-	if p.state.InputDeviceEnv != "" {
-		return p.state.InputDeviceEnv + " (SAN_VOICE_INPUT)"
-	}
-	if p.state.InputDeviceLabel != "" {
-		return p.state.InputDeviceLabel
-	}
-	if p.state.InputDevice != "" {
-		return p.state.InputDevice
-	}
-	return "System default"
-}
-
 func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
+	if p.lastViewportH != ctx.Viewport.Height {
+		p.lastViewportH = ctx.Viewport.Height
+		p.Changed()
+	}
 	return p.Cache(ctx, width, func(cols int) []string {
-		if p.pickingDevice {
-			return p.renderDevicePicker(ctx, cols)
-		}
-		return p.renderMain(ctx, cols)
-	})
-}
+		th := ctx.ThemeOrDefault()
+		innerW := max(1, cols-cardFrameWidth)
+		bodyStartY := CardBodyStartY(false, false)
+		p.rowY = make(map[int]int)
+		opts := p.deviceOptions()
 
-func (p *VoicePanel) renderDevicePicker(ctx tui.RenderContext, cols int) []string {
-	th := ctx.ThemeOrDefault()
-	innerW := max(1, cols-cardFrameWidth)
-	p.firstRowY = CardBodyStartY(false, false)
-
-	var footer []string
-	if p.state.DevicesLoading {
-		footer = append(footer, th.Fg(th.Dim, "Scanning microphones…"))
-	}
-	if p.state.InputDeviceEnv != "" {
-		for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved device.", innerW, func(line string) string {
-			return th.Fg(th.Warning, line)
-		}) {
-			footer = append(footer, wl)
-		}
-	}
-	if p.state.DeviceListErr != "" {
-		for _, wl := range wrapStyled("⚠ "+p.state.DeviceListErr, innerW, func(line string) string {
-			return th.Fg(th.Warning, line)
-		}) {
-			footer = append(footer, wl)
-		}
-	} else if len(p.state.Devices) == 0 && p.state.DevicesLoaded && !p.state.DevicesLoading {
-		footer = append(footer, th.Fg(th.Dim, "No additional microphones detected; using system default."))
-	}
-
-	opts := p.deviceOptions()
-	maxRows := CardBodyHeight(ctx.Viewport.Height, false, false) - len(footer)
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	if maxRows > 10 {
-		maxRows = 10
-	}
-	p.visibleDevices = min(len(opts), maxRows)
-	p.clampDeviceScroll()
-	end := min(len(opts), p.deviceScroll+p.visibleDevices)
-
-	body := make([]string, 0, end-p.deviceScroll)
-	for i := p.deviceScroll; i < end; i++ {
-		opt := opts[i]
-		isSel := i == p.deviceSelected
-		isActive := opt.ID == p.state.InputDevice
-		prefix := "  "
-		if isSel {
-			prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
-		}
-		mark := "  "
-		if isActive {
-			mark = th.Fg(th.Success, "✓ ")
-		}
-		var label string
-		if isSel {
-			label = th.Style().Fg(th.TextBright).Bold().Render(opt.Label)
-		} else {
-			label = th.Fg(th.Text, opt.Label)
-		}
-		left := prefix + mark + label
-		meta := opt.ID
-		if opt.ID == "" {
-			meta = "OS default microphone"
-		}
-		if meta != "" && meta != opt.Label {
-			budget := innerW - ansi.Width(left) - 2
-			if budget > 4 {
-				left += "  " + th.Fg(th.Dim, ansi.Truncate(meta, budget, "…"))
+		voiceDesc := "Tap Space (empty) or Ctrl+Y to talk"
+		if !p.state.Ready {
+			if p.state.NeedsModels {
+				voiceDesc = "Requires Auto + audio-capable Fast model"
+			} else if !p.state.RecorderAvail {
+				voiceDesc = "Requires a local mic recorder (ffmpeg / sox)"
 			}
 		}
-		body = append(body, ansi.Truncate(left, innerW, "…"))
-	}
-	if len(opts) > p.visibleDevices {
-		footer = append([]string{th.Fg(th.Dim, fmt.Sprintf("Showing %d–%d of %d", p.deviceScroll+1, end, len(opts)))}, footer...)
-	}
-
-	glyph := "○"
-	if p.state.Enabled && p.state.Ready {
-		glyph = "◉"
-	}
-	backLabel := "Esc back"
-	if p.directDeviceMode {
-		backLabel = "Esc close"
-	}
-	hints := "↑↓ navigate · Enter select · r refresh · " + backLabel
-
-	return RenderCard(ctx, cols, CardFrame{
-		Glyph:         glyph,
-		Title:         "Voice",
-		Tagline:       "Select microphone input",
-		Focused:       p.focused,
-		Body:          body,
-		MinBodyHeight: max(1, len(body)),
-		Footer:        footer,
-		Hints:         hints,
-	})
-}
-
-func (p *VoicePanel) renderMain(ctx tui.RenderContext, cols int) []string {
-	th := ctx.ThemeOrDefault()
-	innerW := max(1, cols-cardFrameWidth)
-	p.firstRowY = CardBodyStartY(false, false)
-
-	voiceDesc := "Tap Space (empty) or Ctrl+Y to speak"
-	if !p.state.Ready {
-		if p.state.NeedsModels {
-			voiceDesc = "Requires Auto + audio-capable Fast model"
-		} else if !p.state.RecorderAvail {
-			voiceDesc = "Requires a local microphone recorder"
+		speakDesc := "Speak fast replies aloud (OS voice)"
+		if !p.state.SpeakerAvail {
+			speakDesc = "No OS speech backend detected"
 		}
-	}
-	speakDesc := "Read fast voice replies aloud (OS TTS)"
-	if !p.state.SpeakerAvail {
-		speakDesc = "No OS speech backend detected"
-	}
 
-	type rowSpec struct {
-		label   string
-		desc    string
-		on      bool
-		isValue bool
-	}
-	rows := []rowSpec{
-		{label: "Voice mode", desc: voiceDesc, on: p.state.Enabled},
-		{label: "Spoken replies", desc: speakDesc, on: p.state.Speak},
-		{label: "Input device", desc: p.currentDeviceSummary() + " ▸", isValue: true},
-	}
-
-	const labelCol = 16
-	body := make([]string, 0, len(rows))
-	for i, r := range rows {
-		isSel := i == p.selected
-		prefix := "  "
-		if isSel {
-			prefix = th.Style().Fg(th.Focus).Bold().Render("▸ ")
+		type toggleSpec struct {
+			label  string
+			status string
+			on     bool
+			warn   bool
 		}
-		check := "   "
-		if !r.isValue {
-			check = th.Fg(th.Dim, "[ ]")
+		toggles := []toggleSpec{
+			{label: "Voice input", status: voiceDesc, on: p.state.Enabled, warn: !p.state.Ready},
+			{label: "Voice output", status: speakDesc, on: p.state.Speak, warn: !p.state.SpeakerAvail},
+		}
+
+		var footer []string
+		if p.state.Ready {
+			var parts []string
+			if p.state.FastModelLabel != "" {
+				parts = append(parts, th.Fg(th.Muted, p.state.FastModelLabel))
+			}
+			if p.state.RecorderBackend != "" {
+				parts = append(parts, th.Fg(th.Dim, p.state.RecorderBackend))
+			}
+			if len(parts) > 0 {
+				line := th.Fg(th.Success, "● ") + strings.Join(parts, th.Fg(th.Dim, " · "))
+				footer = append(footer, ansi.Truncate(line, innerW, "…"))
+			}
+		} else if p.state.Issue != "" {
+			for _, wl := range wrapStyled("⚠ "+p.state.Issue, innerW, func(line string) string {
+				return th.Fg(th.Warning, line)
+			}) {
+				footer = append(footer, wl)
+			}
+		}
+		if p.state.InputDeviceEnv != "" {
+			for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved microphone.", innerW, func(line string) string {
+				return th.Fg(th.Warning, line)
+			}) {
+				footer = append(footer, wl)
+			}
+		}
+		if p.state.DeviceListErr != "" {
+			for _, wl := range wrapStyled("⚠ "+p.state.DeviceListErr, innerW, func(line string) string {
+				return th.Fg(th.Warning, line)
+			}) {
+				footer = append(footer, wl)
+			}
+		}
+		if p.state.Status != "" && p.state.Status != p.state.Issue {
+			clr := th.Success
+			if p.state.StatusErr {
+				clr = th.Error
+			}
+			for _, wl := range wrapStyled(p.state.Status, innerW, func(line string) string {
+				return th.Fg(clr, line)
+			}) {
+				footer = append(footer, wl)
+			}
+		}
+
+		const labelCol = 16
+		body := make([]string, 0, 11)
+		body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render("General"), innerW, "…"))
+		for i, r := range toggles {
+			isSel := i == p.selected
+			box := "[ ]"
+			boxStyle := th.Style().Fg(th.Dim)
 			if r.on {
-				check = th.Fg(th.Success, "[✓]")
+				box = "[✓]"
+				boxStyle = th.Style().Fg(th.Focus).Bold()
 			}
-		}
-		var label string
-		if isSel {
-			label = th.Style().Fg(th.TextBright).Bold().Render(r.label)
-		} else {
-			label = th.Fg(th.Text, r.label)
-		}
-		pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(r.label)))
-		left := prefix + check + " " + label + pad
-		descBudget := max(0, innerW-ansi.Width(left))
-		line := left
-		if descBudget > 0 {
-			descClr := th.Dim
-			if r.isValue {
-				descClr = th.Muted
-				if isSel {
-					descClr = th.TextBright
-				}
+			statusStyle := th.Style().Fg(th.Dim)
+			if r.warn {
+				statusStyle = th.Style().Fg(th.Warning)
 			} else if isSel {
-				descClr = th.Muted
+				statusStyle = th.Style().Fg(th.Muted)
 			}
-			line += th.Fg(descClr, ansi.Truncate(r.desc, descBudget, "…"))
+			pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(r.label)))
+			p.rowY[bodyStartY+len(body)] = i
+			if isSel {
+				body = append(body, renderSurfaceRow(th, innerW,
+					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: box, style: boxStyle},
+					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: r.label, style: th.Style().Fg(th.TextBright).Bold()},
+					surfaceSpan{text: pad, style: th.Style()},
+					surfaceSpan{text: r.status, style: statusStyle},
+				))
+			} else {
+				left := "  " + boxStyle.Render(box) + " " + th.Fg(th.Text, r.label) + pad
+				line := left
+				if budget := innerW - ansi.Width(left); budget > 0 {
+					line += statusStyle.Render(ansi.Truncate(r.status, budget, "…"))
+				}
+				body = append(body, ansi.Truncate(line, innerW, "…"))
+			}
 		}
-		body = append(body, ansi.Truncate(line, innerW, "…"))
-	}
 
-	var footer []string
-	if p.state.Ready {
-		parts := []string{th.Fg(th.Success, "Ready")}
-		if p.state.FastModelLabel != "" {
-			parts = append(parts, th.Fg(th.Muted, "Fast: "+p.state.FastModelLabel+" (audio)"))
+		// Mirror RenderCard's exact vertical budget so mic rows never clip into footer.
+		// Fixed non-device rows: General header (1) + 2 toggles (2) + spacer (1) + Microphone header (1) = 5.
+		footerNeed := len(footer)
+		if footerNeed > 0 {
+			footerNeed++
 		}
-		if p.state.RecorderBackend != "" {
-			parts = append(parts, th.Fg(th.Muted, "Mic: "+p.state.RecorderBackend))
-		}
-		footer = append(footer, ansi.Truncate(strings.Join(parts, th.Fg(th.Dim, " · ")), innerW, "…"))
-	} else if p.state.Issue != "" {
-		for _, wl := range wrapStyled("⚠ "+p.state.Issue, innerW, func(line string) string {
-			return th.Fg(th.Warning, line)
-		}) {
-			footer = append(footer, wl)
-		}
-	}
-	if p.state.Status != "" && p.state.Status != p.state.Issue {
-		clr := th.Success
-		if p.state.StatusErr {
-			clr = th.Error
-		}
-		for _, wl := range wrapStyled(p.state.Status, innerW, func(line string) string {
-			return th.Fg(clr, line)
-		}) {
-			footer = append(footer, wl)
-		}
-	}
+		bodyBudget := max(1, CardBodyHeight(ctx.Viewport.Height, false, false)-footerNeed)
+		maxDevRows := min(6, max(0, bodyBudget-5))
+		if maxDevRows > 0 {
+			body = append(body, "")
 
-	glyph := "○"
-	if p.state.Enabled && p.state.Ready {
-		glyph = "◉"
-	}
+			p.visibleDevices = min(len(opts), maxDevRows)
+			p.clampDeviceScroll()
+			end := min(len(opts), p.deviceScroll+p.visibleDevices)
 
-	hints := "↑↓ navigate · Space/Enter select · Esc close"
-	if p.state.NeedsModels && p.cb.OnOpenModels != nil {
-		hints = "↑↓ navigate · Space/Enter select · m open /models · Esc close"
-	}
+			micHeader := "  " + th.Style().Fg(th.Muted).Bold().Render("Microphone")
+			if p.state.DevicesLoading {
+				micHeader += "  " + th.Fg(th.Dim, "scanning…")
+			} else if len(opts) > p.visibleDevices {
+				micHeader += "  " + th.Fg(th.Dim, fmt.Sprintf("%d–%d of %d", p.deviceScroll+1, end, len(opts)))
+			}
+			body = append(body, ansi.Truncate(micHeader, innerW, "…"))
 
-	return RenderCard(ctx, cols, CardFrame{
-		Glyph:         glyph,
-		Title:         "Voice",
-		Tagline:       "Tap-to-talk input and spoken replies",
-		Focused:       p.focused,
-		Body:          body,
-		MinBodyHeight: voiceRowCount,
-		Footer:        footer,
-		Hints:         hints,
+			for i := p.deviceScroll; i < end; i++ {
+				opt := opts[i]
+				rowIdx := voiceToggleCount + i
+				isSel := rowIdx == p.selected
+				isActive := opt.ID == p.state.InputDevice
+				radio := "○"
+				radioStyle := th.Style().Fg(th.Dim)
+				if isActive {
+					radio = "●"
+					radioStyle = th.Style().Fg(th.Focus).Bold()
+				}
+				meta := opt.ID
+				if opt.ID == "" {
+					meta = "OS default microphone"
+				}
+				if meta == opt.Label {
+					meta = ""
+				}
+				labelText := opt.Label
+				if meta != "" {
+					maxLabelW := max(labelCol, innerW-6-ansi.Width(meta)-2)
+					labelText = ansi.Truncate(labelText, maxLabelW, "…")
+				}
+				pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
+				p.rowY[bodyStartY+len(body)] = rowIdx
+				if isSel {
+					spans := []surfaceSpan{
+						{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+						{text: "  ", style: th.Style()},
+						{text: radio, style: radioStyle},
+						{text: "  ", style: th.Style()},
+						{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
+					}
+					if meta != "" {
+						spans = append(spans,
+							surfaceSpan{text: pad, style: th.Style()},
+							surfaceSpan{text: meta, style: th.Style().Fg(th.Muted)},
+						)
+					}
+					body = append(body, renderSurfaceRow(th, innerW, spans...))
+				} else {
+					left := "   " + radioStyle.Render(radio) + "  " + th.Fg(th.Text, labelText)
+					line := left
+					if meta != "" {
+						line += pad
+						if budget := innerW - ansi.Width(line); budget > 0 {
+							line += th.Fg(th.Dim, ansi.Truncate(meta, budget, "…"))
+						}
+					}
+					body = append(body, ansi.Truncate(line, innerW, "…"))
+				}
+			}
+		} else {
+			p.visibleDevices = 0
+		}
+
+		glyph := "○"
+		if p.state.Enabled && p.state.Ready {
+			glyph = "◉"
+		}
+
+		hints := "↑/↓ navigate · Space/Enter select · r refresh · Esc close"
+		if p.state.NeedsModels && p.cb.OnOpenModels != nil {
+			hints = "↑/↓ navigate · Space/Enter select · m /models · r refresh · Esc close"
+		}
+
+		return RenderCard(ctx, cols, CardFrame{
+			Glyph:         glyph,
+			Title:         "Voice",
+			Tagline:       "Voice input, voice output & microphone",
+			Focused:       p.focused,
+			Body:          body,
+			MinBodyHeight: len(body),
+			Footer:        footer,
+			Hints:         hints,
+		})
 	})
 }

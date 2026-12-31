@@ -123,8 +123,11 @@ func FormatSnapshot(snap Snapshot) string {
 	} else {
 		sb.WriteString("- Main agent: IDLE\n")
 	}
+	if snap.FastModel != "" {
+		fmt.Fprintf(&sb, "- Your model (Fast / System 1): %s\n", snap.FastModel)
+	}
 	if snap.ActiveModel != "" {
-		fmt.Fprintf(&sb, "- Active main model: %s", snap.ActiveModel)
+		fmt.Fprintf(&sb, "- Active main model (System 2): %s", snap.ActiveModel)
 		if snap.WarmCache {
 			fmt.Fprintf(&sb, " (warm cache ~%dk tokens)", max(1, snap.WarmPrefixTokens/1000))
 		}

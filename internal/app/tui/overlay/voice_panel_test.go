@@ -10,15 +10,22 @@ import (
 	"github.com/genai-io/tui-go/theme"
 )
 
-func TestVoicePanelReadyTogglesAndKeyboardFlow(t *testing.T) {
+func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
+	loads := 0
+	var picked string
 	state := VoiceState{
 		Enabled:         false,
 		Speak:           false,
 		Ready:           true,
-		FastModelLabel:  "gemini-2.5-flash",
+		FastModelLabel:  "qwen3-omni-flash",
 		RecorderBackend: "ffmpeg",
 		RecorderAvail:   true,
 		SpeakerAvail:    true,
+		DevicesLoaded:   true,
+		Devices: []VoiceDeviceOption{
+			{ID: ":0", Label: "MacBook Pro麦克风"},
+			{ID: ":1", Label: "AirPods Pro"},
+		},
 	}
 	var closed bool
 	var openedModels bool
@@ -31,34 +38,62 @@ func TestVoicePanelReadyTogglesAndKeyboardFlow(t *testing.T) {
 			state.Speak = enable
 			return state
 		},
+		OnLoadDevices: func() VoiceState {
+			loads++
+			return state
+		},
+		OnSelectDevice: func(id string) VoiceState {
+			picked = id
+			state.InputDevice = id
+			return state
+		},
 		OnOpenModels: func() { openedModels = true },
 		OnClose:      func() { closed = true },
 	})
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 100, Height: 30}}
 
-	initial := ansi.Strip(strings.Join(p.Render(ctx, 72), "\n"))
-	if !strings.Contains(initial, "Voice mode") || !strings.Contains(initial, "Spoken replies") {
-		t.Fatalf("expected both voice rows, got:\n%s", initial)
-	}
-	if !strings.Contains(initial, "Ready · Fast: gemini-2.5-flash (audio) · Mic: ffmpeg") {
-		t.Fatalf("expected readiness summary in footer, got:\n%s", initial)
+	initial := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
+	for _, want := range []string{"Voice input", "Voice output", "Microphone", "System default", "MacBook Pro麦克风", "AirPods Pro", "● qwen3-omni-flash · ffmpeg"} {
+		if !strings.Contains(initial, want) {
+			t.Fatalf("expected %q in flat Voice card, got:\n%s", want, initial)
+		}
 	}
 
+	// Row 0 toggles Voice input.
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	if !state.Enabled {
-		t.Fatal("Space on row 0 should enable Voice mode")
+		t.Fatal("Space on row 0 should enable Voice input")
 	}
-	afterOn := ansi.Strip(strings.Join(p.Render(ctx, 72), "\n"))
-	if !strings.Contains(afterOn, "◉ Voice") || !strings.Contains(afterOn, "[✓] Voice mode") {
-		t.Fatalf("expected active glyph and checked Voice mode, got:\n%s", afterOn)
+	afterOn := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
+	if !strings.Contains(afterOn, "◉ Voice") || !strings.Contains(afterOn, "[✓] Voice input") {
+		t.Fatalf("expected active glyph and checked Voice input, got:\n%s", afterOn)
 	}
 
+	// Row 1 toggles Voice output.
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
 	if !state.Speak {
-		t.Fatal("Enter on row 1 should enable Spoken replies")
+		t.Fatal("Enter on row 1 should enable Voice output")
 	}
 
+	// Navigate straight into inline Microphone rows: 2=System default -> 3=MacBook -> 4=AirPods Pro.
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if picked != ":1" {
+		t.Fatalf("Enter on AirPods Pro row picked %q, want :1", picked)
+	}
+
+	// 'r' refreshes microphones in place and clamps selection if list shrinks.
+	state.Devices = []VoiceDeviceOption{{ID: ":0", Label: "MacBook Pro麦克风"}}
+	state.InputDevice = ""
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r'})
+	if loads != 1 || p.selected >= p.totalRows() {
+		t.Fatalf("expected r to refresh and clamp selected: loads=%d selected=%d total=%d", loads, p.selected, p.totalRows())
+	}
+
+	// Modified rune keys must not trigger shortcuts.
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'q', Mod: term.ModCtrl})
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'm', Mod: term.ModAlt})
 	if closed || openedModels {
@@ -76,11 +111,11 @@ func TestVoicePanelReadyTogglesAndKeyboardFlow(t *testing.T) {
 	}
 }
 
-func TestVoicePanelUnreadyIssueAndMouseSelection(t *testing.T) {
+func TestVoicePanelUnreadyScrollMouseAndDeviceFocus(t *testing.T) {
 	state := VoiceState{
 		Ready:       false,
 		NeedsModels: true,
-		Issue:       "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice.",
+		Issue:       "Current Fast model (System 1) is text-only. Pick an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto to enable voice.",
 	}
 	toggles := 0
 	p := NewVoicePanel(state, VoicePanelCallbacks{
@@ -93,155 +128,100 @@ func TestVoicePanelUnreadyIssueAndMouseSelection(t *testing.T) {
 		OnOpenModels: func() {},
 	})
 	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 100, Height: 30}}
-	out := ansi.Strip(strings.Join(p.Render(ctx, 72), "\n"))
-	if !strings.Contains(out, "○ Voice") {
-		t.Fatalf("expected inactive glyph when not ready, got:\n%s", out)
-	}
-	if !strings.Contains(out, "⚠ Current Fast model") {
-		t.Fatalf("expected warning issue in footer, got:\n%s", out)
-	}
-	if !strings.Contains(out, "m open /models") {
-		t.Fatalf("expected /models shortcut hint when NeedsModels is true, got:\n%s", out)
+	out := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
+	if !strings.Contains(out, "○ Voice") || !strings.Contains(out, "⚠ Current Fast model") || !strings.Contains(out, "m /models") {
+		t.Fatalf("unexpected unready card:\n%s", out)
 	}
 
-	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 6, Y: p.firstRowY})
+	row0Y := -1
+	for y, idx := range p.rowY {
+		if idx == 0 {
+			row0Y = y
+			break
+		}
+	}
+	if row0Y < 0 {
+		t.Fatal("expected row 0 Y recorded in rowY")
+	}
+	p.HandleMouse(term.MouseEvent{Type: term.MousePress, Button: term.MouseLeft, X: 6, Y: row0Y})
 	if toggles != 1 {
 		t.Fatalf("clicking already-selected row 0 should toggle, toggles=%d", toggles)
 	}
-	afterToggle := ansi.Strip(strings.Join(p.Render(ctx, 74), "\n"))
+	afterToggle := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
 	if got := strings.Count(afterToggle, "Current Fast model"); got != 1 {
 		t.Fatalf("expected identical Status == Issue not to duplicate, count=%d in:\n%s", got, afterToggle)
 	}
 
-	state.Ready = true
-	state.Issue = ""
-	state.Status = "Saved voice mode to user settings, but project settings currently override it."
-	state.StatusErr = true
-	p.SetState(state)
-	wrapped := ansi.Strip(strings.Join(p.Render(ctx, 74), "\n"))
-	if !strings.Contains(wrapped, "override it.") {
-		t.Fatalf("expected long status message to wrap without clipping at width 74, got:\n%s", wrapped)
-	}
-}
-
-func TestVoicePanelDevicePickerNavigationSelectionAndRefresh(t *testing.T) {
-	loads := 0
-	var picked string
-	state := VoiceState{
-		Enabled:          true,
-		Ready:            true,
-		InputDeviceLabel: "System default",
-		RecorderBackend:  "ffmpeg",
-		RecorderAvail:    true,
-	}
-	p := NewVoicePanel(state, VoicePanelCallbacks{
-		OnLoadDevices: func() VoiceState {
-			loads++
-			state.DevicesLoaded = true
-			state.Devices = []VoiceDeviceOption{
-				{ID: ":0", Label: "Built-in Mic"},
-				{ID: ":1", Label: "AirPods Pro"},
-			}
-			return state
-		},
-		OnSelectDevice: func(id string) VoiceState {
-			picked = id
-			state.InputDevice = id
-			if id == ":1" {
-				state.InputDeviceLabel = "AirPods Pro"
-			} else {
-				state.InputDeviceLabel = "System default"
-			}
-			return state
-		},
-	})
-	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 100, Height: 30}}
-
-	mainOut := ansi.Strip(strings.Join(p.Render(ctx, 74), "\n"))
-	if !strings.Contains(mainOut, "Input device") || !strings.Contains(mainOut, "System default") {
-		t.Fatalf("expected Input device row in main view, got:\n%s", mainOut)
-	}
-	if loads != 0 {
-		t.Fatalf("opening /voice must not probe devices before selecting Input device, loads=%d", loads)
-	}
-
-	// Navigate to row 2 (Input device) and press Enter -> loads devices & enters picker.
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	if loads != 1 {
-		t.Fatalf("expected OnLoadDevices called once, loads=%d", loads)
-	}
-	pickerOut := ansi.Strip(strings.Join(p.Render(ctx, 74), "\n"))
-	if !strings.Contains(pickerOut, "Select microphone input") || !strings.Contains(pickerOut, "AirPods Pro") {
-		t.Fatalf("expected device picker view with AirPods Pro, got:\n%s", pickerOut)
-	}
-
-	// Refresh via 'r'.
-	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'r'})
-	if loads != 2 {
-		t.Fatalf("expected r to refresh device list, loads=%d", loads)
-	}
-
-	// Move down twice (0=System default -> 1=Built-in -> 2=AirPods Pro) and press Enter.
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	if picked != ":1" {
-		t.Fatalf("picked = %q, want :1", picked)
-	}
-	backMain := ansi.Strip(strings.Join(p.Render(ctx, 74), "\n"))
-	if !strings.Contains(backMain, "AirPods Pro") {
-		t.Fatalf("expected main view to show selected AirPods Pro, got:\n%s", backMain)
-	}
-
-	// Direct /voice device panel ignores Left arrow and closes on Esc, or commits on Enter.
-	closed := false
-	directPicked := ""
+	// NewVoiceDevicePanel auto-focuses saved device once async load completes,
+	// unless user interacts via mouse first.
 	dp := NewVoiceDevicePanel(VoiceState{
+		Enabled:        true,
+		Ready:          true,
+		InputDevice:    ":1",
+		DevicesLoading: true,
+	}, VoicePanelCallbacks{})
+	loadingOut := ansi.Strip(strings.Join(dp.Render(ctx, 82), "\n"))
+	if !strings.Contains(loadingOut, "scanning…") {
+		t.Fatalf("expected scanning… indicator, got:\n%s", loadingOut)
+	}
+	dp.SetState(VoiceState{
 		Enabled:       true,
 		Ready:         true,
+		InputDevice:   ":1",
 		DevicesLoaded: true,
 		Devices: []VoiceDeviceOption{
 			{ID: ":0", Label: "Built-in Mic"},
 			{ID: ":1", Label: "AirPods Pro"},
 		},
-	}, VoicePanelCallbacks{
-		OnSelectDevice: func(id string) VoiceState {
-			directPicked = id
-			return state
-		},
-		OnClose: func() { closed = true },
 	})
-	dp.HandleKey(term.KeyEvent{Code: term.KeyLeft})
-	if closed {
-		t.Fatal("Left arrow in direct /voice device panel must not close overlay")
-	}
-	dp.HandleKey(term.KeyEvent{Code: term.KeyDown})
-	dp.HandleKey(term.KeyEvent{Code: term.KeyEnter})
-	if directPicked != ":0" || !closed {
-		t.Fatalf("Enter in direct device panel should select and close: picked=%q closed=%v", directPicked, closed)
+	if dp.selected != voiceToggleCount+2 {
+		t.Fatalf("expected auto-focus on saved AirPods Pro (row %d), got %d", voiceToggleCount+2, dp.selected)
 	}
 
-	// Long device lists window cleanly with scroll indicator and mouse support.
-	many := make([]VoiceDeviceOption, 14)
+	// Clicking row 0 before async load completes cancels autoFocusDevice.
+	dp2 := NewVoiceDevicePanel(VoiceState{Enabled: true, Ready: true, InputDevice: ":1", DevicesLoading: true}, VoicePanelCallbacks{})
+	_ = dp2.Render(ctx, 82)
+	dp2.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: -1})
+	wantSel := dp2.selected
+	dp2.SetState(VoiceState{
+		Enabled:       true,
+		Ready:         true,
+		InputDevice:   ":1",
+		DevicesLoaded: true,
+		Devices:       []VoiceDeviceOption{{ID: ":0", Label: "Built-in Mic"}, {ID: ":1", Label: "AirPods Pro"}},
+	})
+	if dp2.selected != wantSel {
+		t.Fatalf("async load hijacked user mouse selection: got %d want %d", dp2.selected, wantSel)
+	}
+
+	// Short viewport: advertised window must match rendered rows with zero RenderCard clipping!
+	many := make([]VoiceDeviceOption, 12)
 	for i := range many {
 		many[i] = VoiceDeviceOption{ID: ":" + string(rune('a'+i)), Label: "Virtual Mic " + string(rune('A'+i))}
 	}
-	sp := NewVoiceDevicePanel(VoiceState{
-		Enabled:        true,
-		Ready:          true,
-		DevicesLoaded:  true,
-		DevicesLoading: true,
-		Devices:        many,
+	sp := NewVoicePanel(VoiceState{
+		Enabled:       true,
+		Ready:         true,
+		DevicesLoaded: true,
+		Devices:       many,
 	}, VoicePanelCallbacks{})
-	shortCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 80, Height: 16}}
-	scrollOut := ansi.Strip(strings.Join(sp.Render(shortCtx, 72), "\n"))
-	if !strings.Contains(scrollOut, "Scanning microphones…") || !strings.Contains(scrollOut, "Showing 1–") {
-		t.Fatalf("expected loading + scroll indicator in short viewport, got:\n%s", scrollOut)
+	shortCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 90, Height: 22}}
+	rendered := sp.Render(shortCtx, 82)
+	scrollOut := ansi.Strip(strings.Join(rendered, "\n"))
+	if !strings.Contains(scrollOut, "Voice input") || sp.visibleDevices <= 0 {
+		t.Fatalf("expected pinned toggles and mic scroll window, visible=%d:\n%s", sp.visibleDevices, scrollOut)
 	}
-	sp.HandleMouse(term.MouseEvent{Type: term.MouseWheel, WheelDelta: 1})
-	if sp.deviceSelected != 1 {
-		t.Fatalf("mouse wheel down should advance deviceSelected to 1, got %d", sp.deviceSelected)
+	// Every advertised visible device must actually appear in the rendered card!
+	for i := 0; i < sp.visibleDevices; i++ {
+		opt := sp.deviceOptions()[i]
+		if !strings.Contains(scrollOut, opt.Label) {
+			t.Fatalf("advertised mic row %d (%q) was clipped by RenderCard:\n%s", i, opt.Label, scrollOut)
+		}
+	}
+	// Every recorded rowY hitbox must stay strictly within rendered body lines (never footer/hints).
+	for y := range sp.rowY {
+		if y < 0 || y >= len(rendered)-3 {
+			t.Fatalf("rowY %d spilled into footer/border (total lines=%d)", y, len(rendered))
+		}
 	}
 }

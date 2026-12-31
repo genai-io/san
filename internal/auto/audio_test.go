@@ -79,6 +79,8 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		Busy:        true,
 		ActivePhase: "tool",
 		ActiveTool:  "Edit",
+		FastModel:   "qwen3-omni-flash",
+		ActiveModel: "gemini-2.5-pro",
 		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
 		Todos: []TodoSummary{
 			{Subject: "Add single-hop voice", Status: "in_progress"},
@@ -87,6 +89,8 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	}
 	out := FormatSnapshot(snap)
 	for _, want := range []string{
+		"Your model (Fast / System 1): qwen3-omni-flash",
+		"Active main model (System 2): gemini-2.5-pro",
 		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
 		"[in_progress] Add single-hop voice",
 		"[pending] Update docs",

@@ -1064,10 +1064,19 @@ func TestHostVoiceDeviceSelectionAndDeskIsolation(t *testing.T) {
 		t.Fatalf("/voice device suggestion desc = %q, want :1", desc)
 	}
 
-	// /voice device opens picker overlay and loads devices on demand.
+	// /voice device opens unified Voice card, loads devices, and preserves panel status across async refresh.
 	h.handleVoiceCommand("device")
 	if rec.lists != 1 || h.activeOverlay == nil {
 		t.Fatalf("expected /voice device to probe once and open overlay, lists=%d overlay=%v", rec.lists, h.activeOverlay != nil)
+	}
+	if vp, ok := h.activeOverlayComp.(*overlay.VoicePanel); ok {
+		st := vp.State()
+		st.Status = "Microphone set to AirPods Pro"
+		vp.SetState(st)
+		h.applyLoadedVoiceDevices(h.autoVoice.deviceLoadSeq, rec.devices, nil, vp)
+		if vp.State().Status != "Microphone set to AirPods Pro" {
+			t.Fatalf("applyLoadedVoiceDevices wiped in-flight panel status: %q", vp.State().Status)
+		}
 	}
 	if got := h.voiceInputDeviceLabel(":1"); got != "AirPods Pro" {
 		t.Fatalf("label after load = %q, want AirPods Pro", got)

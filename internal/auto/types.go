@@ -45,6 +45,7 @@ type Snapshot struct {
 	RecentTurns      []TurnDigest
 	WarmCache        bool
 	WarmPrefixTokens int
+	FastModel        string
 	ActiveModel      string
 	RecentError      bool
 }
