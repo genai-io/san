@@ -433,6 +433,7 @@ func (h *Host) buildAutoPoolConfig() overlay.AutoPoolConfig {
 	}
 	cfg.DeskMode = h.isDeskHost()
 	cfg.MainActive = setting.IsAutoModel(h.activeRoute)
+	cfg.RoutingStats = h.autoFast.stats.summary()
 	var curName string
 	if h.currentModel != nil {
 		curName = h.currentModel.ModelID

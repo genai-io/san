@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -899,11 +900,76 @@ func TestRouterAutoPoolReviewRegressions(t *testing.T) {
 
 	userMsg := buildAutoRouterUserMessage("still failing, check again", RouteHints{
 		HasImages: true,
-		Session:   &RouteSessionState{TurnCount: 3, RecentError: true},
+		Session:   &RouteSessionState{TurnCount: 3, RecentError: true, ConsecutiveErrors: 2, RecentSteer: true},
 	}, 24000)
-	for _, want := range []string{"still failing, check again", "attachments: images", "context: ~24k tokens", "turn: 4", "previous turn had errors/tool failures"} {
+	for _, want := range []string{
+		"still failing, check again",
+		"attachments: images",
+		"context: ~24k tokens",
+		"turn: 4",
+		"2 consecutive turns had errors/tool failures",
+		"user recently steered/interrupted the previous turn",
+	} {
 		if !strings.Contains(userMsg, want) {
 			t.Fatalf("buildAutoRouterUserMessage missing %q:\n%s", want, userMsg)
 		}
+	}
+
+	// Adaptive effort escalation on consecutive errors bumps effort on the same model
+	// instead of staying stuck at low effort when warm cache would otherwise be sticky.
+	data.Auto = []setting.AutoModelEntry{
+		{Model: modelARef, Efforts: []string{"low", "high"}},
+		{Model: modelBRef, Efforts: []string{"high"}},
+	}
+	lowActive, err := router.resolveDirect(context.Background(), setting.ModelConfig{Model: modelARef, Effort: "low"}, RouteRequest{Slot: setting.SlotMain}, ResolvedModel{})
+	if err != nil {
+		t.Fatalf("resolveDirect lowActive: %v", err)
+	}
+	errState := &RouteSessionState{
+		RouteName:         setting.AutoRouteName,
+		Active:            lowActive,
+		ActiveTier:        1,
+		ActiveCandidate:   setting.ModelConfig{Model: modelARef, Effort: "low"},
+		LastInferenceAt:   t0,
+		PrefixTokens:      20000,
+		ConsecutiveErrors: 2,
+	}
+	errReq := RouteRequest{
+		Slot:     setting.SlotMain,
+		Override: setting.ModelConfig{Model: setting.AutoRouteName},
+		Hints:    RouteHints{Prompt: "fix failing test", PrefixTokens: 20000, Now: t0.Add(30 * time.Second), Session: errState},
+	}
+	errPlan, ok := router.PrepareAutoPool(setting.AutoRouteName, errReq)
+	if !ok {
+		t.Fatal("expected AutoPoolPlan")
+	}
+	escalated, err := router.ResolveAutoPoolChoice(context.Background(), errPlan, errReq.Override, errReq, lowActive, errPlan.WarmActiveIdx, "router", true)
+	if err != nil {
+		t.Fatalf("ResolveAutoPoolChoice error: %v", err)
+	}
+	if escalated.ModelID != "model-a" || escalated.ThinkingEffort != "high" || escalated.RouteReason != "escalate:errors" {
+		t.Fatalf("expected same-model effort bump to high (escalate:errors), got model=%q effort=%q reason=%q", escalated.ModelID, escalated.ThinkingEffort, escalated.RouteReason)
+	}
+
+	// Unordered pool with out-of-order efforts on the same model must sort SameModelHigher
+	// by ascending effort rank in both PrepareAutoPool and the router system prompt.
+	data.Auto = []setting.AutoModelEntry{
+		{Model: modelARef, Efforts: []string{"low"}},
+		{Model: modelARef, Efforts: []string{"high"}},
+		{Model: modelARef, Efforts: []string{"medium"}},
+		{Model: modelBRef, Efforts: []string{"high"}},
+	}
+	unpricedPlan, ok := router.PrepareAutoPool(setting.AutoRouteName, errReq)
+	if !ok {
+		t.Fatal("expected AutoPoolPlan for multi-entry effort pool")
+	}
+	gotHigher := unpricedPlan.Candidates[unpricedPlan.WarmActiveIdx].SameModelHigher
+	if len(gotHigher) != 2 || unpricedPlan.expanded[gotHigher[0]-1].cfg.Effort != "medium" || unpricedPlan.expanded[gotHigher[1]-1].cfg.Effort != "high" {
+		t.Fatalf("expected SameModelHigher ordered [medium, high], got %v", gotHigher)
+	}
+	sysPrompt := router.buildAutoRouterSystemPrompt(unpricedPlan.expanded, unpricedPlan.PoolOrdered, unpricedPlan.WarmActiveIdx, unpricedPlan.WarmPrefixTokens)
+	wantOrder := fmt.Sprintf("#%d, #%d", gotHigher[0], gotHigher[1])
+	if !strings.Contains(sysPrompt, wantOrder) {
+		t.Fatalf("router system prompt did not list SameModelHigher in ascending effort order (%s):\n%s", wantOrder, sysPrompt)
 	}
 }

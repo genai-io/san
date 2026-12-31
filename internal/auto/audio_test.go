@@ -106,11 +106,17 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		SessionCost:      "$0.18",
 		GitBranch:        "feat/auto-live-snapshot",
 		GitSummary:       "2 modified (record.go, host_voice.go)",
-		LastToolError:    "Bash: exit status 1 — undefined: foo",
+		LastError:        "Bash: exit status 1 — undefined: foo",
 		ActiveTasks: []TaskSummary{
 			{ID: "t1", Kind: "agent", Description: "Review PR 1062", Status: "running", Progress: "Reading voice_panel.go"},
 		},
-		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
+		Peers: []PeerSummary{
+			{Name: "   ", Status: "idle"},
+			{Name: "backend", Status: "running", Branch: "feat/api", Detail: "go test ./internal/api"},
+		},
+		ConsecutiveErrors: 2,
+		RecentSteer:       true,
+		RecentFiles:       []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
 		Todos: []TodoSummary{
 			{Subject: "Add single-hop voice", Status: "in_progress"},
 			{Subject: "Update docs", Status: "pending"},
@@ -125,8 +131,12 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		"Active main model (System 2): gemini-2.5-pro",
 		"Session usage: context 42k / 200k (21%) · cost $0.18",
 		"Workspace git: branch feat/auto-live-snapshot · 2 modified (record.go, host_voice.go)",
-		"Last tool error: Bash: exit status 1 — undefined: foo",
+		"Last error: Bash: exit status 1 — undefined: foo",
 		"[agent] Review PR 1062 (running · Reading voice_panel.go)",
+		"Online peer sessions:",
+		"@backend (running · branch feat/api · go test ./internal/api)",
+		"Consecutive failing turns: 2",
+		"user recently steered or interrupted",
 		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
 		"[in_progress] Add single-hop voice",
 		"[pending] Update docs",
@@ -136,14 +146,21 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		}
 	}
 
-	// Long ActiveToolOutput must keep the newest trailing text rather than cutting it off.
+	// Long ActiveToolOutput and LastError must keep the newest trailing text (preserving tool prefix).
 	longOut := FormatSnapshot(Snapshot{
 		Busy:             true,
 		ActivePhase:      "tool",
 		ActiveTool:       "Bash",
 		ActiveToolOutput: strings.Repeat("old line ", 40) + "FINAL_ERROR_MARKER",
+		LastError:        "Bash: " + strings.Repeat("noisy build line ", 30) + "TAIL_COMPILE_ERR",
 	})
 	if !strings.Contains(longOut, "FINAL_ERROR_MARKER") {
 		t.Fatalf("FormatSnapshot dropped newest trailing output:\n%s", longOut)
+	}
+	if !strings.Contains(longOut, "Last error: Bash: …") || !strings.Contains(longOut, "TAIL_COMPILE_ERR") {
+		t.Fatalf("FormatSnapshot dropped prefix or tail of long LastError:\n%s", longOut)
+	}
+	if strings.Contains(out, "- @ (") {
+		t.Fatalf("FormatSnapshot emitted blank peer entry:\n%s", out)
 	}
 }

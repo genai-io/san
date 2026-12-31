@@ -95,7 +95,7 @@
 
   `连接与凭据 -> 具体模型或 Auto 池 -> 代理运行时`
 
-- [模型路由（Model routing）](concepts/auto-voice-system.md) —— 采用 **Talker-Reasoner（System 1 / System 2 双系统）** 架构，在 `/models → Auto` 下将 **Fast model（System 1）**（`models.fast`）与 **Reasoning models（System 2）** 推理池（`settings.auto`）及可编辑 `Switch rule` 协同使用，涵盖三种标准能力：**快路径与热缓存路由**（0ms 门控将明确编码/文件/图片请求直通 System 2；简单问题由 Fast 模型 `REPLY`/`CLARIFY` 直出，不修改 System 2 主上下文与热 Prompt Cache，并在下次进入 System 2 时通过末尾 `<system-reminder>` 同步近期问答）、**运行中纠偏（Mid-turn steering）**（System 2 运行期间将新消息处理为不打断的旁路 `REPLY`，或 `STEER` 排队等待当前工具结束后注入下一步），以及 **中断（Interrupt / barge-in）**（`INTERRUPT` 立即取消当前 turn 并重启）。Fast 模型同时读取限长的内存实时状态快照（运行中工具命令与最新输出尾部、前/后台子代理进度、阻塞中的审批/提问/密码弹窗摘要、最近报错、缓存的 git 分支与变更文件，以及上下文占比与费用），无需唤醒或打断 System 2 即可简短回答进度与状态问题。
+- [模型路由（Model routing）](concepts/auto-voice-system.md) —— 采用 **Talker-Reasoner（System 1 / System 2 双系统）** 架构，在 `/models → Auto` 下将 **Fast model（System 1）**（`models.fast`）与 **Reasoning models（System 2）** 推理池（`settings.auto`）及可编辑 `Switch rule` 协同使用，涵盖三种标准能力：**快路径与热缓存路由**（0ms 门控将明确编码/文件/图片请求直通 System 2；简单问题由 Fast 模型 `REPLY`/`CLARIFY` 直出，不修改 System 2 主上下文与热 Prompt Cache，并在下次进入 System 2 时通过末尾 `<system-reminder>` 同步近期问答；连续报错时自动优先升高同模型推理强度并展示会话路由统计）、**运行中纠偏（Mid-turn steering）**（System 2 运行期间将新消息处理为不打断的旁路 `REPLY`，或 `STEER` 排队等待当前工具结束后注入下一步），以及 **中断（Interrupt / barge-in）**（`INTERRUPT` 立即取消当前 turn 并重启）。Fast 模型同时读取限长的内存实时状态快照（运行中工具命令与最新输出尾部、前/后台子代理进度、同仓在线 peer 会话、阻塞中的审批/提问/密码弹窗摘要、最近报错、缓存的 git 分支与变更文件，以及上下文占比与费用），无需唤醒或打断 System 2 即可简短回答进度与状态问题。
 
   `输入 -> 0ms 门控或带实时快照的 Fast 模型（REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT）-> Reasoning 模型`
 

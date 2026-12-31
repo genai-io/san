@@ -134,7 +134,7 @@ func BuildBusyAudioPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("The user message is provided as spoken audio. Output in this exact format (no markdown fences):\n")
 	sb.WriteString("- Line 1: TRANSCRIPT: <exact verbatim transcription preserving code identifiers, CLI commands, file paths, and mixed Chinese/English technical terms; if only silence or unintelligible noise, output \"TRANSCRIPT:\" empty and stop>\n")
 	sb.WriteString("- Line 2: choose exactly ONE action:\n")
-	sb.WriteString("  - REPLY\n    Follow on line 3+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, a concept, or a side question.\n")
+	sb.WriteString("  - REPLY\n    Follow on line 3+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, peer sessions, a concept, or a side question answerable from the live snapshot.\n")
 	sb.WriteString("  - STEER\n    Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, follow-up requirement, or mild course adjustment that builds on the current work.\n")
 	sb.WriteString("  - INTERRUPT\n    Immediately cancel the current turn and restart with the user's message. Use ONLY when the user explicitly tells the agent to stop, abort, undo direction, or switch to a conflicting task.\n")
 	sb.WriteString("\nWhen unsure between STEER and INTERRUPT, choose STEER. Start immediately with \"TRANSCRIPT:\" on Line 1 with no markdown fences.")
