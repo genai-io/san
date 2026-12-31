@@ -743,14 +743,13 @@ func TestBuildFastSnapshotLiveExecutionAndWorkspaceState(t *testing.T) {
 	}
 }
 
-func TestBusyFastInspectAdaptiveSignalsAndPeers(t *testing.T) {
-	var inspected string
+func TestBusyFastAdaptiveSignalsStatsAndPeers(t *testing.T) {
 	backend := &stubFastBackend{
 		busyFn: func(_ context.Context, req auto.BusyRequest, _ auto.StreamCallbacks) (auto.Decision, error) {
 			if len(req.Snapshot.Peers) != 1 || req.Snapshot.Peers[0].Name != "backend" {
 				t.Fatalf("expected peer summary in busy snapshot, got %+v", req.Snapshot.Peers)
 			}
-			return auto.Decision{Action: auto.ActionInspect, Reason: "read timeout"}, nil
+			return auto.Decision{Action: auto.ActionSteer, Reason: "add test"}, nil
 		},
 	}
 	h := newFastTestHost(t, backend)
@@ -759,31 +758,12 @@ func TestBusyFastInspectAdaptiveSignalsAndPeers(t *testing.T) {
 	h.dsk.cachedPeers = []auto.PeerSummary{
 		{Name: "backend", Status: "running", Branch: "feat/api", Detail: "go test ./..."},
 	}
-	h.autoFast.inspectFn = func(question string, _ bool) bool {
-		inspected = question
-		return true
-	}
 
-	if !h.handleBusyFast("What timeout does audio_openai.go use?") {
-		t.Fatal("expected handleBusyFast to handle INSPECT")
-	}
-	if inspected != "What timeout does audio_openai.go use?" {
-		t.Fatalf("expected side inspect for question, got %q", inspected)
-	}
-	if h.pendingQueue.len() != 0 {
-		t.Fatalf("INSPECT should not queue into pendingQueue, len=%d", h.pendingQueue.len())
-	}
-	if h.autoFast.stats.sideInspects != 1 || !strings.Contains(h.autoFast.stats.summary(), "1 inspect") {
-		t.Fatalf("unexpected stats: %+v (%q)", h.autoFast.stats, h.autoFast.stats.summary())
-	}
-
-	// If side inspect cannot run, safely fall back to STEER queue.
-	h.autoFast.inspectFn = func(string, bool) bool { return false }
-	if !h.handleBusyFast("Check fallback path") {
-		t.Fatal("expected handleBusyFast to handle fallback INSPECT")
+	if !h.handleBusyFast("Also add a unit test") {
+		t.Fatal("expected handleBusyFast to handle STEER")
 	}
 	if h.pendingQueue.len() != 1 || !h.routeState.RecentSteered {
-		t.Fatalf("expected fallback INSPECT to queue as STEER: queue=%d steered=%v", h.pendingQueue.len(), h.routeState.RecentSteered)
+		t.Fatalf("expected STEER queued and RecentSteered set: queue=%d steered=%v", h.pendingQueue.len(), h.routeState.RecentSteered)
 	}
 
 	// RecentSteered survives the steered turn's clean finishStreaming so the next turn sees it,
@@ -815,5 +795,10 @@ func TestBusyFastInspectAdaptiveSignalsAndPeers(t *testing.T) {
 	h.finishStreaming(nil, core.Result{StopReason: core.StopEndTurn})
 	if got := h.buildFastSnapshot(false).LastToolError; got != "" {
 		t.Fatalf("clean turn after turn-level error should clear LastToolError, got %q", got)
+	}
+
+	h.autoFast.stats = autoRoutingStats{fastReplies: 2, stickyHits: 3, escalations: 1}
+	if got := h.autoFast.stats.summary(); got != "2 fast · 3 sticky · 1 escalated" {
+		t.Fatalf("stats.summary() = %q", got)
 	}
 }

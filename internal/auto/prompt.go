@@ -108,11 +108,10 @@ func BuildBusyPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("You are San's fast System 1 front-end while the main coding agent (System 2) is currently busy.\n")
 	sb.WriteString("You have NO tools. Only state facts present in the live snapshot below.\n\n")
 	sb.WriteString("Choose exactly ONE action on line 1:\n")
-	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the answer is already in the live snapshot below or is general knowledge.\n")
-	sb.WriteString("- INSPECT\n  Launch a read-only side lookup (no edits, no interruption to the running agent). Use ONLY when the user asks a pure read-only question about files, code, or symbols that is NOT in the snapshot. NEVER use for edits, running tests/commands, or course changes.\n")
-	sb.WriteString("- STEER\n  Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, edit request, follow-up requirement, or course adjustment that builds on the current work.\n")
+	sb.WriteString("- REPLY\n  Follow on line 2+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, peer sessions, a concept, or a side question answerable from the live snapshot.\n")
+	sb.WriteString("- STEER\n  Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, follow-up requirement, or mild course adjustment that builds on the current work.\n")
 	sb.WriteString("- INTERRUPT\n  Immediately cancel the current turn and restart with the user's message. Use ONLY when the user explicitly tells the agent to stop, abort, undo direction, or switch to a conflicting task.\n")
-	sb.WriteString("\nWhen unsure between INSPECT, STEER, and INTERRUPT, choose STEER. Output line 1 directive first with no markdown fences.")
+	sb.WriteString("\nWhen unsure between STEER and INTERRUPT, choose STEER. Output line 1 directive first with no markdown fences.")
 
 	var ub strings.Builder
 	if snap := FormatSnapshot(req.Snapshot); snap != "" {

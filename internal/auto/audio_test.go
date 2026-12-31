@@ -77,16 +77,6 @@ func TestParseAudioDecision(t *testing.T) {
 		if !empty.Parsed || empty.Transcript != "" {
 			t.Fatalf("directive line must not be treated as transcript: %+v", empty)
 		}
-
-		inspectBusy := ParseAudioDecision("TRANSCRIPT: what timeout does audio_openai.go use?\nINSPECT check timeout", modeBusy, 0)
-		if !inspectBusy.Parsed || inspectBusy.Transcript != "what timeout does audio_openai.go use?" || inspectBusy.Decision.Action != ActionInspect {
-			t.Fatalf("busy INSPECT parse failed: %+v", inspectBusy)
-		}
-
-		inspectIdle := ParseAudioDecision("TRANSCRIPT: check timeout\nINSPECT check timeout", modeIdle, 2)
-		if inspectIdle.Parsed || inspectIdle.Decision.Action != ActionDelegate {
-			t.Fatalf("INSPECT must not be accepted in idle mode: %+v", inspectIdle)
-		}
 	})
 }
 

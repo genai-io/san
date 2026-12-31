@@ -153,11 +153,6 @@ func parseDirectiveLine(line string, mode streamMode, maxPool int) (action Actio
 			return "", 0, "", "", false
 		}
 		return ActionClarify, 0, "", rest, true
-	case "INSPECT":
-		if mode != modeBusy {
-			return "", 0, "", "", false
-		}
-		return ActionInspect, 0, sanitizeReason(rest), "", true
 	case "STEER":
 		if mode != modeBusy {
 			return "", 0, "", "", false

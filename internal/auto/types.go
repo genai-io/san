@@ -13,7 +13,6 @@ type Action string
 const (
 	ActionReply     Action = "reply"
 	ActionClarify   Action = "clarify"
-	ActionInspect   Action = "inspect"
 	ActionSteer     Action = "steer"
 	ActionInterrupt Action = "interrupt"
 	ActionDelegate  Action = "delegate"
