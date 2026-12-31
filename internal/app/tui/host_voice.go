@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"time"
@@ -27,14 +28,32 @@ const (
 
 // spaceStopDebounce ignores initial OS key-repeat events if a user holds Space
 // slightly too long when starting Tap-to-Talk; Enter/Ctrl+Y/Esc still act immediately.
-const spaceStopDebounce = 350 * time.Millisecond
+const (
+	spaceStopDebounce     = 350 * time.Millisecond
+	voiceTickInterval     = 80 * time.Millisecond
+	voiceSpeechThreshold  = 0.12
+	voiceSilenceWarnAfter = 2500 * time.Millisecond
+	voiceCountdownWindow  = 10 * time.Second
+	voiceMeterAttack      = 0.55
+	voiceMeterRelease     = 0.35
+	voiceMeterDecay       = 0.78
+	voiceMeterFloor       = 0.02
+)
+
+var (
+	voiceMeterGlyphs = []rune("▁▂▃▄▅▆▇█")
+	voiceWaveWeights = [7]float64{0.30, 0.62, 0.88, 1.0, 0.88, 0.62, 0.30}
+)
 
 type autoVoiceState struct {
 	phase        voicePhase
 	seq          uint64
 	recording    voice.RecordingSession
 	recordedAt   time.Time
-	pulse        bool
+	meterLevel   float64
+	meterTick    uint64
+	heardSpeech  bool
+	hasLevel     bool
 	fillComposer bool
 	waitLabel    string
 	tickerStop   chan struct{}
@@ -528,7 +547,11 @@ func (h *Host) startVoiceRecording() {
 	h.autoVoice.phase = voiceRecording
 	h.autoVoice.recording = sess
 	h.autoVoice.recordedAt = time.Now()
-	h.autoVoice.pulse = false
+	h.resetVoiceMeter()
+	levelReader, hasLevelReader := sess.(voice.LevelReader)
+	if hasLevelReader {
+		h.autoVoice.hasLevel = true
+	}
 	h.syncVoiceComposer()
 	h.clearVoiceStatus()
 
@@ -542,7 +565,7 @@ func (h *Host) startVoiceRecording() {
 			recExited = watcher.Exited()
 		}
 		go func() {
-			ticker := time.NewTicker(500 * time.Millisecond)
+			ticker := time.NewTicker(voiceTickInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -559,6 +582,10 @@ func (h *Host) startVoiceRecording() {
 					})
 					return
 				case <-ticker.C:
+					var sample voice.LevelSample
+					if hasLevelReader {
+						sample = levelReader.ReadLevel()
+					}
 					h.engine.Update(func() {
 						if h.session != owner || h.autoVoice.seq != seq || h.autoVoice.phase != voiceRecording {
 							return
@@ -567,14 +594,87 @@ func (h *Host) startVoiceRecording() {
 							h.stopAndTranscribeVoice(false)
 							return
 						}
-						h.autoVoice.pulse = !h.autoVoice.pulse
-						h.syncVoiceComposer()
-						h.redraw()
+						if hasLevelReader {
+							h.applyVoiceLevel(sample)
+						}
+						if h.syncVoiceComposer() {
+							h.redraw()
+						}
 					})
 				}
 			}
 		}()
 	}
+}
+
+func (h *Host) resetVoiceMeter() {
+	h.autoVoice.meterLevel = 0
+	h.autoVoice.meterTick = 0
+	h.autoVoice.heardSpeech = false
+	h.autoVoice.hasLevel = false
+}
+
+func (h *Host) applyVoiceLevel(sample voice.LevelSample) {
+	h.autoVoice.hasLevel = true
+	if !sample.Sampled {
+		if h.autoVoice.meterLevel <= voiceMeterFloor {
+			h.autoVoice.meterLevel = 0
+			return
+		}
+		h.autoVoice.meterLevel *= voiceMeterDecay
+		if h.autoVoice.meterLevel < voiceMeterFloor {
+			h.autoVoice.meterLevel = 0
+		} else {
+			h.autoVoice.meterTick++
+		}
+		return
+	}
+	target := sample.Level
+	if math.IsNaN(target) || target < 0 {
+		target = 0
+	} else if target > 1 {
+		target = 1
+	}
+	alpha := voiceMeterRelease
+	if target > h.autoVoice.meterLevel {
+		alpha = voiceMeterAttack
+	}
+	next := h.autoVoice.meterLevel + alpha*(target-h.autoVoice.meterLevel)
+	if next < voiceMeterFloor && target < voiceMeterFloor {
+		next = 0
+	}
+	h.autoVoice.meterLevel = next
+	if next > voiceMeterFloor {
+		h.autoVoice.meterTick++
+	}
+	if target >= voiceSpeechThreshold {
+		h.autoVoice.heardSpeech = true
+	}
+}
+
+func renderVoiceWave(level float64, tick uint64) string {
+	if math.IsNaN(level) || level <= voiceMeterFloor {
+		return "▁▁▁▁▁▁▁"
+	}
+	if level > 1 {
+		level = 1
+	}
+	var sb strings.Builder
+	sb.Grow(len(voiceWaveWeights) * 3)
+	maxIdx := len(voiceMeterGlyphs) - 1
+	phase := float64(tick) * 0.55
+	for i, w := range voiceWaveWeights {
+		ripple := 0.88 + 0.12*math.Sin(phase+float64(i)*0.95)
+		v := level * w * ripple
+		if v < 0 {
+			v = 0
+		} else if v > 1 {
+			v = 1
+		}
+		idx := int(math.Round(v * float64(maxIdx)))
+		sb.WriteRune(voiceMeterGlyphs[idx])
+	}
+	return sb.String()
 }
 
 func (h *Host) handleVoiceRecorderExit() {
@@ -587,6 +687,7 @@ func (h *Host) handleVoiceRecorderExit() {
 	h.autoVoice.seq++
 	h.autoVoice.phase = voiceIdle
 	h.autoVoice.fillComposer = false
+	h.resetVoiceMeter()
 	h.syncVoiceComposer()
 	h.clearVoiceStatus()
 
@@ -606,9 +707,9 @@ func (h *Host) stopVoiceTicker() {
 	}
 }
 
-func (h *Host) syncVoiceComposer() {
+func (h *Host) syncVoiceComposer() bool {
 	if h.view == nil || h.view.Composer == nil {
-		return
+		return false
 	}
 	switch h.autoVoice.phase {
 	case voiceRecording:
@@ -618,17 +719,39 @@ func (h *Host) syncVoiceComposer() {
 		}
 		secs := int(elapsed.Seconds())
 		dot := "●"
-		if h.autoVoice.pulse {
+		if !h.autoVoice.hasLevel && (elapsed/(500*time.Millisecond))%2 == 1 {
 			dot = "○"
 		}
-		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
-			Active: true,
-			Badge:  fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
-			Label:  "Listening…",
-			Hint:   "Space/Enter send · Tab edit · Esc cancel",
+		meter := ""
+		label := "Listening…"
+		warn := false
+		if h.autoVoice.hasLevel {
+			meter = renderVoiceWave(h.autoVoice.meterLevel, h.autoVoice.meterTick)
+			label = ""
+			if !h.autoVoice.heardSpeech && elapsed >= voiceSilenceWarnAfter {
+				label = "No mic input"
+				warn = true
+			}
+		}
+		if rem := voice.MaxVoiceRecordDuration - elapsed; rem > 0 && rem <= voiceCountdownWindow {
+			countdown := fmt.Sprintf("%ds left", max(1, int(math.Ceil(rem.Seconds()))))
+			if label != "" && label != "Listening…" {
+				label += " · " + countdown
+			} else {
+				label = countdown
+			}
+			warn = true
+		}
+		return h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{
+			Active:  true,
+			Badge:   fmt.Sprintf("%s %02d:%02d", dot, secs/60, secs%60),
+			Meter:   meter,
+			Label:   label,
+			Warning: warn,
+			Hint:    "Space send · Tab edit · Esc cancel",
 		})
 	default:
-		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
+		changed := h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
 		if h.autoVoice.phase == voiceIdle && h.voiceAvailable() {
 			h.view.Composer.SetVoiceReadyPrompts(
 				"Tap Space to speak, or type a message…",
@@ -638,6 +761,7 @@ func (h *Host) syncVoiceComposer() {
 		} else {
 			h.view.Composer.SetVoiceReadyPrompts("", "", "")
 		}
+		return changed
 	}
 }
 
@@ -729,6 +853,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 	h.autoVoice.phase = voiceTranscribing
 	h.autoVoice.fillComposer = fillDraft
 	h.autoVoice.cancel = cancel
+	h.resetVoiceMeter()
 	h.syncVoiceComposer()
 	h.startVoiceWait(fillDraft)
 	h.redraw()
@@ -973,6 +1098,7 @@ func (h *Host) cancelVoice(statusMsg string) {
 	}
 	h.autoVoice.phase = voiceIdle
 	h.autoVoice.fillComposer = false
+	h.resetVoiceMeter()
 	h.clearVoiceWait()
 	h.syncVoiceComposer()
 	if statusMsg != "" {
@@ -997,6 +1123,7 @@ func (h *Host) stopAllVoice() {
 	}
 	h.autoVoice.phase = voiceIdle
 	h.autoVoice.fillComposer = false
+	h.resetVoiceMeter()
 	h.clearVoiceWait()
 	h.syncVoiceComposer()
 }

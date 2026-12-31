@@ -130,7 +130,8 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
 				"-f", "dshow", "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
+				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+				"-flush_packets", "1", outPath,
 			}, nil
 		}
 		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
@@ -138,7 +139,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 	case "linux":
 		if r.InputDev == "" {
 			if p, lerr := r.lookPath("rec"); lerr == nil {
-				return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
 			}
 			// Prefer arecord when no custom ffmpeg device is requested because
 			// ALSA works on both PipeWire/PulseAudio and ALSA-only hosts.
@@ -158,11 +159,12 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
 				"-f", format, "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
+				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+				"-flush_packets", "1", outPath,
 			}, nil
 		}
 		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+			return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
 		}
 		if p, lerr := r.lookPath("arecord"); lerr == nil {
 			return "arecord", p, []string{"-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil
@@ -172,7 +174,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 	default: // darwin and other Unix
 		if r.InputDev == "" {
 			if p, lerr := r.lookPath("rec"); lerr == nil {
-				return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+				return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
 			}
 		}
 		if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
@@ -183,11 +185,12 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			return "ffmpeg", p, []string{
 				"-hide_banner", "-loglevel", "error", "-y",
 				"-f", "avfoundation", "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath,
+				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+				"-flush_packets", "1", outPath,
 			}, nil
 		}
 		if p, lerr := r.lookPath("rec"); lerr == nil {
-			return "sox", p, []string{"-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
+			return "sox", p, []string{"--buffer", "2048", "-q", "-t", "wav", "-r", "16000", "-c", "1", "-b", "16", outPath}, nil
 		}
 		return "", "", nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `brew install ffmpeg`) or sox (`brew install sox`)")
 	}
@@ -260,21 +263,37 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 }
 
 type osRecordingSession struct {
-	mu      sync.Mutex
-	closed  bool
-	backend string
-	outPath string
-	cmd     *exec.Cmd
-	stdin   *os.File
-	stderr  *bytes.Buffer
-	cancel  context.CancelFunc
-	exited  chan struct{}
-	waitErr error
+	mu          sync.Mutex
+	closed      bool
+	backend     string
+	outPath     string
+	cmd         *exec.Cmd
+	stdin       *os.File
+	stderr      *bytes.Buffer
+	cancel      context.CancelFunc
+	exited      chan struct{}
+	waitErr     error
+	levelMu     sync.Mutex
+	dataStart   int64
+	levelOffset int64
 }
 
 // Exited returns a channel closed as soon as the recorder child process exits,
 // letting callers detect immediate startup crashes (e.g. denied mic permission).
 func (s *osRecordingSession) Exited() <-chan struct{} { return s.exited }
+
+// ReadLevel computes the normalized input level from newly captured PCM samples.
+func (s *osRecordingSession) ReadLevel() LevelSample {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return LevelSample{}
+	}
+	s.levelMu.Lock()
+	defer s.levelMu.Unlock()
+	return readWAVTailLevel(s.outPath, &s.dataStart, &s.levelOffset)
+}
 
 func (s *osRecordingSession) stopProcess() error {
 	if s.backend == "ffmpeg" && s.stdin != nil {
@@ -310,7 +329,12 @@ func (s *osRecordingSession) Stop() ([]byte, string, error) {
 	s.closed = true
 	s.mu.Unlock()
 
-	defer os.Remove(s.outPath)
+	defer func() {
+		// Serialize with any in-flight ReadLevel so Windows can unlink outPath.
+		s.levelMu.Lock()
+		_ = os.Remove(s.outPath)
+		s.levelMu.Unlock()
+	}()
 
 	waitErr := s.stopProcess()
 	data, readErr := os.ReadFile(s.outPath)
@@ -351,7 +375,9 @@ func (s *osRecordingSession) Cancel() error {
 	}
 	go func() {
 		<-s.exited
+		s.levelMu.Lock()
 		_ = os.Remove(s.outPath)
+		s.levelMu.Unlock()
 	}()
 	return nil
 }

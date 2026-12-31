@@ -21,6 +21,18 @@ type RecordingSession interface {
 	Cancel() error
 }
 
+// LevelSample reports the latest normalized microphone input level in [0, 1].
+type LevelSample struct {
+	Level   float64
+	Sampled bool
+}
+
+// LevelReader is optionally implemented by RecordingSession implementations
+// that expose live input amplitude while recording.
+type LevelReader interface {
+	ReadLevel() LevelSample
+}
+
 // Recorder starts zero-cgo microphone capture sessions.
 type Recorder interface {
 	Start(ctx context.Context) (RecordingSession, error)
