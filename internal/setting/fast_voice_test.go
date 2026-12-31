@@ -26,26 +26,31 @@ func TestFastSlotAndVoiceSettings(t *testing.T) {
 		}
 	})
 
-	t.Run("voice enabled and speak clone and merge", func(t *testing.T) {
+	t.Run("voice enabled, speak, and inputDevice clone and merge", func(t *testing.T) {
 		if New(NewData()).VoiceEnabled() {
 			t.Fatal("Settings.VoiceEnabled() should default to false")
 		}
 		if New(NewData()).VoiceSpeak() {
 			t.Fatal("Settings.VoiceSpeak() should default to false")
 		}
+		if got := New(NewData()).VoiceInputDevice(); got != "" {
+			t.Fatalf("Settings.VoiceInputDevice() = %q, want empty default", got)
+		}
 		on := true
 		speakOn := true
 		base := NewData()
 		base.Voice.Enabled = &on
 		base.Voice.Speak = &speakOn
+		base.Voice.InputDevice = ":1"
 		cloned := base.Clone()
 		*base.Voice.Enabled = false
 		*base.Voice.Speak = false
-		if !cloned.Voice.IsEnabled() || !cloned.Voice.SpeakEnabled() {
-			t.Fatal("Clone shared Voice pointer")
+		base.Voice.InputDevice = ":9"
+		if !cloned.Voice.IsEnabled() || !cloned.Voice.SpeakEnabled() || cloned.Voice.InputDeviceID() != ":1" {
+			t.Fatal("Clone shared or dropped Voice fields")
 		}
-		if !New(cloned).VoiceEnabled() || !New(cloned).VoiceSpeak() {
-			t.Fatal("Settings.VoiceEnabled()/VoiceSpeak() should be true")
+		if !New(cloned).VoiceEnabled() || !New(cloned).VoiceSpeak() || New(cloned).VoiceInputDevice() != ":1" {
+			t.Fatal("Settings Voice accessors did not match cloned values")
 		}
 
 		off := false
@@ -53,9 +58,24 @@ func TestFastSlotAndVoiceSettings(t *testing.T) {
 		ov := NewData()
 		ov.Voice.Enabled = &off
 		ov.Voice.Speak = &speakOff
+		ov.Voice.InputDevice = ":2"
 		merged := mergeSettings(cloned, ov)
-		if merged.Voice.IsEnabled() || merged.Voice.SpeakEnabled() {
-			t.Fatal("overlay false should override base true")
+		if merged.Voice.IsEnabled() || merged.Voice.SpeakEnabled() || merged.Voice.InputDeviceID() != ":2" {
+			t.Fatalf("overlay should override base: %+v", merged.Voice)
+		}
+
+		t.Setenv("HOME", t.TempDir())
+		if err := UpdateVoiceInputDeviceAt(":0", ScopeUser); err != nil {
+			t.Fatalf("UpdateVoiceInputDeviceAt: %v", err)
+		}
+		if got := UserVoiceSettings().InputDeviceID(); got != ":0" {
+			t.Fatalf("UserVoiceSettings().InputDeviceID() = %q, want :0", got)
+		}
+		if err := UpdateVoiceInputDeviceAt("", ScopeUser); err != nil {
+			t.Fatalf("reset UpdateVoiceInputDeviceAt: %v", err)
+		}
+		if got := UserVoiceSettings().InputDeviceID(); got != "" {
+			t.Fatalf("after reset InputDeviceID = %q, want empty", got)
 		}
 	})
 

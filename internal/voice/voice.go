@@ -40,6 +40,18 @@ type Recorder interface {
 	BackendName() string
 }
 
+// InputDevice describes a selectable OS microphone input.
+type InputDevice struct {
+	ID    string
+	Label string
+}
+
+// DeviceLister is optionally implemented by Recorder backends that can list
+// selectable OS microphone inputs on demand.
+type DeviceLister interface {
+	ListInputDevices(ctx context.Context) ([]InputDevice, error)
+}
+
 // Transcriber converts recorded audio bytes into text.
 type Transcriber interface {
 	Transcribe(ctx context.Context, audio []byte, mimeType string) (text string, modelID string, err error)

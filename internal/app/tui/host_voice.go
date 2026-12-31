@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -63,6 +64,12 @@ type autoVoiceState struct {
 	transcriber  voice.Transcriber
 	audioDecider auto.AudioDecider
 	speaker      voice.Speaker
+
+	cachedDevices  []voice.InputDevice
+	devicesLoaded  bool
+	devicesLoading bool
+	deviceLoadSeq  uint64
+	deviceListErr  string
 }
 
 func (h *Host) voiceModeEnabled() bool {
@@ -79,9 +86,37 @@ func (h *Host) voiceSpeakEnabled() bool {
 	return h.settings != nil && h.settings.VoiceSpeak()
 }
 
+func (h *Host) voiceInputDevice() string {
+	if h.isDeskHost() {
+		return setting.UserVoiceSettings().InputDeviceID()
+	}
+	if h.settings == nil {
+		return ""
+	}
+	return h.settings.VoiceInputDevice()
+}
+
+func (h *Host) voiceInputDeviceEnv() string {
+	return strings.TrimSpace(os.Getenv("SAN_VOICE_INPUT"))
+}
+
+func (h *Host) voiceInputDeviceLabel(id string) string {
+	if id == "" {
+		return "System default"
+	}
+	for _, d := range h.autoVoice.cachedDevices {
+		if d.ID == id && d.Label != "" {
+			return d.Label
+		}
+	}
+	return id
+}
+
 func (h *Host) voiceRecorderInstance() voice.Recorder {
 	if h.autoVoice.recorder == nil {
-		h.autoVoice.recorder = voice.NewOSRecorder()
+		rec := voice.NewOSRecorder()
+		rec.ConfiguredInput = h.voiceInputDevice
+		h.autoVoice.recorder = rec
 	}
 	return h.autoVoice.recorder
 }
@@ -191,6 +226,58 @@ func (h *Host) voiceCapabilityHint() string {
 	return "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice."
 }
 
+func (h *Host) loadVoiceDevicesAsync(panel *overlay.VoicePanel) {
+	rec := h.voiceRecorderInstance()
+	lister, ok := rec.(voice.DeviceLister)
+	if !ok {
+		h.autoVoice.cachedDevices = nil
+		h.autoVoice.deviceListErr = ""
+		h.autoVoice.devicesLoaded = true
+		h.autoVoice.devicesLoading = false
+		return
+	}
+	h.autoVoice.deviceLoadSeq++
+	seq := h.autoVoice.deviceLoadSeq
+	ctx := h.sessionBackgroundContext()
+	if !h.isRunning() {
+		devices, err := lister.ListInputDevices(ctx)
+		h.applyLoadedVoiceDevices(seq, devices, err, panel)
+		return
+	}
+	h.autoVoice.devicesLoading = true
+	owner := h.session
+	go func() {
+		devices, err := lister.ListInputDevices(ctx)
+		if !h.isRunning() || h.engine == nil {
+			return
+		}
+		h.engine.Update(func() {
+			if h.session != owner {
+				return
+			}
+			h.applyLoadedVoiceDevices(seq, devices, err, panel)
+		})
+	}()
+}
+
+func (h *Host) applyLoadedVoiceDevices(seq uint64, devices []voice.InputDevice, err error, panel *overlay.VoicePanel) {
+	if seq != h.autoVoice.deviceLoadSeq {
+		return
+	}
+	h.autoVoice.cachedDevices = devices
+	h.autoVoice.devicesLoaded = true
+	h.autoVoice.devicesLoading = false
+	if err != nil {
+		h.autoVoice.deviceListErr = err.Error()
+	} else {
+		h.autoVoice.deviceListErr = ""
+	}
+	if panel != nil && h.activeOverlayComp == panel {
+		panel.SetState(h.buildVoicePanelState("", false))
+		h.redraw()
+	}
+}
+
 func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.VoiceState {
 	rec := h.voiceRecorderInstance()
 	recAvail := rec.Available()
@@ -208,23 +295,35 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 	if sp := h.voiceSpeakerInstance(); sp != nil {
 		spAvail = sp.Available()
 	}
+	devID := h.voiceInputDevice()
+	var opts []overlay.VoiceDeviceOption
+	for _, d := range h.autoVoice.cachedDevices {
+		opts = append(opts, overlay.VoiceDeviceOption{ID: d.ID, Label: d.Label})
+	}
 	return overlay.VoiceState{
-		Enabled:         h.voiceModeEnabled(),
-		Speak:           h.voiceSpeakEnabled(),
-		Ready:           capHint == "" && recAvail,
-		NeedsModels:     needsModels,
-		FastModelLabel:  fastLabel,
-		RecorderBackend: rec.BackendName(),
-		RecorderAvail:   recAvail,
-		SpeakerAvail:    spAvail,
-		Issue:           issue,
-		Status:          status,
-		StatusErr:       statusErr,
+		Enabled:          h.voiceModeEnabled(),
+		Speak:            h.voiceSpeakEnabled(),
+		Ready:            capHint == "" && recAvail,
+		NeedsModels:      needsModels,
+		FastModelLabel:   fastLabel,
+		RecorderBackend:  rec.BackendName(),
+		RecorderAvail:    recAvail,
+		SpeakerAvail:     spAvail,
+		InputDevice:      devID,
+		InputDeviceLabel: h.voiceInputDeviceLabel(devID),
+		InputDeviceEnv:   h.voiceInputDeviceEnv(),
+		Devices:          opts,
+		DeviceListErr:    h.autoVoice.deviceListErr,
+		DevicesLoaded:    h.autoVoice.devicesLoaded,
+		DevicesLoading:   h.autoVoice.devicesLoading,
+		Issue:            issue,
+		Status:           status,
+		StatusErr:        statusErr,
 	}
 }
 
-func (h *Host) openVoicePanel() {
-	panel := overlay.NewVoicePanel(h.buildVoicePanelState("", false), overlay.VoicePanelCallbacks{
+func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnnotation bool) overlay.VoicePanelCallbacks {
+	return overlay.VoicePanelCallbacks{
 		OnToggleVoice: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceEnabled(enable, false)
 			return h.buildVoicePanelState(msg, isErr)
@@ -233,13 +332,86 @@ func (h *Host) openVoicePanel() {
 			msg, isErr := h.applyVoiceSpeak(enable, false)
 			return h.buildVoicePanelState(msg, isErr)
 		},
+		OnLoadDevices: func() overlay.VoiceState {
+			var p *overlay.VoicePanel
+			if panelRef != nil {
+				p = *panelRef
+			}
+			h.loadVoiceDevicesAsync(p)
+			return h.buildVoicePanelState("", false)
+		},
+		OnSelectDevice: func(deviceID string) overlay.VoiceState {
+			msg, isErr := h.applyVoiceInputDevice(deviceID, emitDeviceAnnotation)
+			return h.buildVoicePanelState(msg, isErr)
+		},
 		OnOpenModels: func() {
 			h.dismissOverlay()
 			h.openModelPickerAuto()
 		},
 		OnClose: h.dismissOverlay,
-	})
+	}
+}
+
+func (h *Host) openVoicePanel() {
+	var panel *overlay.VoicePanel
+	panel = overlay.NewVoicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, false))
 	h.showCardOverlay(panel, 72, 74)
+}
+
+func (h *Host) openVoiceDevicePicker() {
+	var panel *overlay.VoicePanel
+	panel = overlay.NewVoiceDevicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, true))
+	h.showCardOverlay(panel, 72, 74)
+	h.loadVoiceDevicesAsync(panel)
+}
+
+func (h *Host) setVoiceInputDevice(deviceID string) {
+	_, _ = h.applyVoiceInputDevice(deviceID, true)
+}
+
+func (h *Host) applyVoiceInputDevice(deviceID string, emitAnnotation bool) (string, bool) {
+	deviceID = strings.TrimSpace(deviceID)
+	if err := setting.UpdateVoiceInputDeviceAt(deviceID, setting.ScopeUser); err != nil {
+		msg := fmt.Sprintf("Failed to save microphone setting: %v", err)
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationError, msg)
+			h.redraw()
+		}
+		return msg, true
+	}
+	if h.settings != nil {
+		_ = h.settings.Reload(h.cwd)
+	}
+	effective := h.voiceInputDevice()
+	envOverride := h.voiceInputDeviceEnv()
+	var statusMsg string
+	isErr := false
+	if effective != deviceID {
+		statusMsg = "Saved microphone to user settings, but project settings currently override it."
+		isErr = true
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationWarning, statusMsg)
+		}
+	} else if envOverride != "" {
+		statusMsg = "Saved microphone to user settings, but SAN_VOICE_INPUT=" + envOverride + " currently overrides it."
+		isErr = true
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationWarning, statusMsg)
+		}
+	} else if deviceID == "" {
+		statusMsg = "Microphone set to system default"
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationInfo, statusMsg)
+		}
+	} else {
+		statusMsg = "Microphone set to " + h.voiceInputDeviceLabel(deviceID)
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationSuccess, statusMsg)
+		}
+	}
+	h.refreshStatus()
+	h.redraw()
+	return statusMsg, isErr
 }
 
 func (h *Host) voiceSuggestionDescription(name, fallback string) string {
@@ -267,6 +439,11 @@ func (h *Host) voiceSuggestionDescription(name, fallback string) string {
 			return "Disable voice mode (off)"
 		}
 		return "Disable voice mode"
+	case "/voice device":
+		if env := h.voiceInputDeviceEnv(); env != "" {
+			return "Select microphone input (env: " + env + ")"
+		}
+		return "Select microphone input (" + h.voiceInputDeviceLabel(h.voiceInputDevice()) + ")"
 	case "/voice speak":
 		if speak {
 			return "Toggle spoken voice replies (currently on)"
@@ -420,6 +597,19 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 		} else {
 			h.stopVoiceSpeech()
 		}
+	case "device", "mic-device", "input":
+		rest := strings.TrimSpace(rawArgs)
+		if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
+			arg := strings.TrimSpace(rest[idx+1:])
+			switch strings.ToLower(arg) {
+			case "default", "reset", "clear":
+				h.setVoiceInputDevice("")
+			default:
+				h.setVoiceInputDevice(arg)
+			}
+			return
+		}
+		h.openVoiceDevicePicker()
 	case "speak", "tts":
 		if len(fields) == 1 {
 			h.setVoiceSpeak(!h.voiceSpeakEnabled())
@@ -434,7 +624,7 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 			h.addAnnotation(chat.AnnotationInfo, "Usage: /voice speak [on|off]")
 		}
 	default:
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [on|off|speak on|off]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [on|off|device|speak on|off]")
 	}
 }
 

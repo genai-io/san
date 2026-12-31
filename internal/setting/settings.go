@@ -159,10 +159,11 @@ type Data struct {
 	LastOperationMode string `json:"lastOperationMode,omitempty"`
 }
 
-// VoiceSettings configures Push-to-Talk voice mode and output preferences.
+// VoiceSettings configures Tap-to-Talk voice mode and audio preferences.
 type VoiceSettings struct {
-	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
-	Speak   *bool `json:"speak,omitempty" yaml:"speak,omitempty"`
+	Enabled     *bool  `json:"enabled,omitempty" yaml:"enabled,omitempty"`
+	Speak       *bool  `json:"speak,omitempty" yaml:"speak,omitempty"`
+	InputDevice string `json:"inputDevice,omitempty" yaml:"inputDevice,omitempty"`
 }
 
 // IsEnabled reports whether /voice mode is enabled. Defaults to false.
@@ -174,6 +175,12 @@ func (v VoiceSettings) IsEnabled() bool {
 // via OS TTS. Defaults to false (silent text output) unless explicitly enabled.
 func (v VoiceSettings) SpeakEnabled() bool {
 	return v.Speak != nil && *v.Speak
+}
+
+// InputDeviceID returns the configured microphone device identifier, or empty
+// to use the OS default input.
+func (v VoiceSettings) InputDeviceID() string {
+	return strings.TrimSpace(v.InputDevice)
 }
 
 func (v VoiceSettings) Clone() VoiceSettings {

@@ -71,6 +71,7 @@ var builtinSubcommands = map[string][]Info{
 	"voice": {
 		{Name: "voice on", Description: "Enable voice mode (Space when empty, Ctrl+Y anytime)"},
 		{Name: "voice off", Description: "Disable voice mode"},
+		{Name: "voice device", Description: "Select microphone input device"},
 		{Name: "voice speak", Description: "Toggle spoken voice replies"},
 	},
 	"voice speak": {

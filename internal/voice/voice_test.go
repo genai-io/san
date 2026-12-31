@@ -39,7 +39,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 				return "", errors.New("not found")
 			},
 		}
-		name, bin, args, err := r.buildCommand("/tmp/out.wav")
+		name, bin, args, _, err := r.buildCommand("/tmp/out.wav")
 		if err != nil || name != "ffmpeg" || bin != "/opt/homebrew/bin/ffmpeg" {
 			t.Fatalf("got (%q, %q, %v, %v)", name, bin, args, err)
 		}
@@ -59,7 +59,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 				return "", errors.New("not found")
 			},
 		}
-		name, _, _, err := r.buildCommand("/tmp/out.wav")
+		name, _, _, _, err := r.buildCommand("/tmp/out.wav")
 		if err != nil || name != "arecord" {
 			t.Fatalf("got (%q, %v), want arecord", name, err)
 		}
@@ -73,31 +73,31 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 			return "", errors.New("not found")
 		}
 		rAlsa := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return false }}
-		_, _, argsAlsa, err := rAlsa.buildCommand("/tmp/out.wav")
+		_, _, argsAlsa, _, err := rAlsa.buildCommand("/tmp/out.wav")
 		if err != nil || !strings.Contains(strings.Join(argsAlsa, " "), "-f alsa -i default") || !strings.Contains(strings.Join(argsAlsa, " "), "-flush_packets 1") {
 			t.Fatalf("pure ALSA host should use -f alsa -i default with -flush_packets 1, got args=%v err=%v", argsAlsa, err)
 		}
 
 		rPulse := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
-		_, _, argsPulse, err := rPulse.buildCommand("/tmp/out.wav")
+		_, _, argsPulse, _, err := rPulse.buildCommand("/tmp/out.wav")
 		if err != nil || !strings.Contains(strings.Join(argsPulse, " "), "-f pulse -i default") {
 			t.Fatalf("PulseAudio host should use -f pulse -i default, got args=%v err=%v", argsPulse, err)
 		}
 
 		rHw := &OSRecorder{GOOS: "linux", InputDev: "plughw:1,0", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
-		_, _, argsHw, err := rHw.buildCommand("/tmp/out.wav")
+		_, _, argsHw, _, err := rHw.buildCommand("/tmp/out.wav")
 		if err != nil || !strings.Contains(strings.Join(argsHw, " "), "-f alsa -i plughw:1,0") {
 			t.Fatalf("explicit ALSA device should use -f alsa, got args=%v err=%v", argsHw, err)
 		}
 
 		rDefaultCard := &OSRecorder{GOOS: "linux", InputDev: "default:CARD=USB", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
-		_, _, argsCard, err := rDefaultCard.buildCommand("/tmp/out.wav")
+		_, _, argsCard, _, err := rDefaultCard.buildCommand("/tmp/out.wav")
 		if err != nil || !strings.Contains(strings.Join(argsCard, " "), "-f alsa -i default:CARD=USB") {
 			t.Fatalf("default:CARD device should use -f alsa, got args=%v err=%v", argsCard, err)
 		}
 
 		rCustomNoPulse := &OSRecorder{GOOS: "linux", InputDev: "default", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return false }}
-		_, _, argsCustom, err := rCustomNoPulse.buildCommand("/tmp/out.wav")
+		_, _, argsCustom, _, err := rCustomNoPulse.buildCommand("/tmp/out.wav")
 		if err != nil || !strings.Contains(strings.Join(argsCustom, " "), "-f alsa -i default") {
 			t.Fatalf("pure ALSA host with explicit InputDev should still use -f alsa, got args=%v err=%v", argsCustom, err)
 		}
@@ -139,7 +139,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 				return "audio=Microphone (USB)", nil
 			},
 		}
-		name, _, args, err := r.buildCommand(`C:\tmp\out.wav`)
+		name, _, args, _, err := r.buildCommand(`C:\tmp\out.wav`)
 		if err != nil || name != "ffmpeg" {
 			t.Fatalf("got (%q, %v)", name, err)
 		}
@@ -159,7 +159,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 				return "", errors.New("not found")
 			},
 		}
-		_, _, args, err := r.buildCommand("/tmp/out.wav")
+		_, _, args, _, err := r.buildCommand("/tmp/out.wav")
 		if err != nil {
 			t.Fatalf("buildCommand: %v", err)
 		}
@@ -176,7 +176,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 		if r.Available() {
 			t.Fatal("expected Available() == false")
 		}
-		if _, _, _, err := r.buildCommand("/tmp/out.wav"); err == nil || !strings.Contains(err.Error(), "ffmpeg") {
+		if _, _, _, _, err := r.buildCommand("/tmp/out.wav"); err == nil || !strings.Contains(err.Error(), "ffmpeg") {
 			t.Fatalf("expected actionable error mentioning ffmpeg, got %v", err)
 		}
 	})

@@ -54,7 +54,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		AutoSkill:               skill,
 		SkillUpdate:             &yes,
 		AutoPilot:               AutoPilotSettings{Model: "openai/gpt"},
-		Voice:                   VoiceSettings{Enabled: &yes, Speak: &yes},
+		Voice:                   VoiceSettings{Enabled: &yes, Speak: &yes, InputDevice: ":0"},
 		Desk:                    DeskSettings{AutoJoin: &yes, Autonomy: "assist", Terminal: DeskTerminalSettings{Enabled: &yes, Scope: "current", Agents: []string{"custom"}}},
 		Recap:                   RecapSettings{AfterMinutes: 9, Turns: 7},
 		LastOperationMode:       "auto",
@@ -76,6 +76,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 	*dst.Desk.AutoJoin = false
 	*dst.Voice.Enabled = false
 	*dst.Voice.Speak = false
+	dst.Voice.InputDevice = ":9"
 	*dst.Desk.Terminal.Enabled = false
 	dst.Desk.Terminal.Agents[0] = "mutated"
 	dst.Permissions.Allow[0] = "changed"
@@ -83,7 +84,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 	dst.Models[SlotCompaction] = ModelConfig{Model: "changed"}
 	dst.Auto[1].Efforts[0] = "changed"
 	dst.Hooks["PreToolUse"][0].Hooks[0].Command = "changed"
-	if *src.BashPreviewLines != 3 || *src.MCP.AutoDeferTools != 3 || !src.DeferredTools["Cron"] || !*src.Desk.AutoJoin || !*src.Voice.Enabled || !*src.Voice.Speak || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
+	if *src.BashPreviewLines != 3 || *src.MCP.AutoDeferTools != 3 || !src.DeferredTools["Cron"] || !*src.Desk.AutoJoin || !*src.Voice.Enabled || !*src.Voice.Speak || src.Voice.InputDevice != ":0" || src.Permissions.Allow[0] != "Read" || src.Env["K"] != "v" || src.Models[SlotCompaction].Model != "openai:api_key/gpt-5-mini" || src.Auto[1].Efforts[0] != "low" || src.Hooks["PreToolUse"][0].Hooks[0].Command != "true" {
 		t.Fatal("Clone shares storage with its source")
 	}
 }
