@@ -93,11 +93,23 @@ func TestBuildAudioPromptsHaveModeSpecificNonConflictingDirectives(t *testing.T)
 
 func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	snap := Snapshot{
-		Busy:        true,
-		ActivePhase: "tool",
-		ActiveTool:  "Edit",
-		FastModel:   "qwen3-omni-flash",
-		ActiveModel: "gemini-2.5-pro",
+		Busy:             true,
+		ActivePhase:      "tool",
+		ActiveTool:       "Bash",
+		ActiveToolDetail: "go test ./internal/voice/...",
+		ActiveToolOutput: "ok internal/auto · FAIL TestRecord",
+		BlockedPrompt:    "awaiting approval for Bash: git push",
+		FastModel:        "qwen3-omni-flash",
+		ActiveModel:      "gemini-2.5-pro",
+		ContextTokens:    42000,
+		ContextWindow:    200000,
+		SessionCost:      "$0.18",
+		GitBranch:        "feat/auto-live-snapshot",
+		GitSummary:       "2 modified (record.go, host_voice.go)",
+		LastToolError:    "Bash: exit status 1 — undefined: foo",
+		ActiveTasks: []TaskSummary{
+			{ID: "t1", Kind: "agent", Description: "Review PR 1062", Status: "running", Progress: "Reading voice_panel.go"},
+		},
 		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
 		Todos: []TodoSummary{
 			{Subject: "Add single-hop voice", Status: "in_progress"},
@@ -106,8 +118,15 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	}
 	out := FormatSnapshot(snap)
 	for _, want := range []string{
+		"running tool: Bash (go test ./internal/voice/...)",
+		"Live tool output: ok internal/auto · FAIL TestRecord",
+		"Blocked on: awaiting approval for Bash: git push",
 		"Your model (Fast / System 1): qwen3-omni-flash",
 		"Active main model (System 2): gemini-2.5-pro",
+		"Session usage: context 42k / 200k (21%) · cost $0.18",
+		"Workspace git: branch feat/auto-live-snapshot · 2 modified (record.go, host_voice.go)",
+		"Last tool error: Bash: exit status 1 — undefined: foo",
+		"[agent] Review PR 1062 (running · Reading voice_panel.go)",
 		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
 		"[in_progress] Add single-hop voice",
 		"[pending] Update docs",
@@ -115,5 +134,16 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("FormatSnapshot missing %q:\n%s", want, out)
 		}
+	}
+
+	// Long ActiveToolOutput must keep the newest trailing text rather than cutting it off.
+	longOut := FormatSnapshot(Snapshot{
+		Busy:             true,
+		ActivePhase:      "tool",
+		ActiveTool:       "Bash",
+		ActiveToolOutput: strings.Repeat("old line ", 40) + "FINAL_ERROR_MARKER",
+	})
+	if !strings.Contains(longOut, "FINAL_ERROR_MARKER") {
+		t.Fatalf("FormatSnapshot dropped newest trailing output:\n%s", longOut)
 	}
 }

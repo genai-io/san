@@ -1064,6 +1064,9 @@ func (h *Host) activateAutoMain() error {
 		}
 	}
 	h.activeRoute = setting.AutoRouteName
+	if h.shouldPollGit() {
+		h.pollGitBarAsync()
+	}
 	h.activeRouteReason = resolved.RouteReason
 	h.autoAnnounced = false
 	h.lastDisplayedModel = ""

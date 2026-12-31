@@ -18,17 +18,20 @@ import (
 	"github.com/genai-io/san/internal/infra/process"
 )
 
+const maxGitChangedFiles = 6
+
 // GitStatus is a local, read-only repository snapshot. Repository is a display
 // label, never a raw remote URL (which may contain credentials).
 type GitStatus struct {
-	Branch     string
-	Repository string
-	Staged     int
-	Modified   int
-	Untracked  int
-	Conflicts  int
-	Ahead      int
-	Behind     int
+	Branch       string
+	Repository   string
+	Staged       int
+	Modified     int
+	Untracked    int
+	Conflicts    int
+	Ahead        int
+	Behind       int
+	ChangedFiles []string
 }
 
 // ReadGitStatus reads the worktree containing cwd, including linked worktrees
@@ -153,6 +156,17 @@ func gitOutput(ctx context.Context, cwd string, args ...string) ([]byte, error) 
 	return stdout.Bytes(), err
 }
 
+func appendGitChangedFile(files []string, raw string) []string {
+	if len(files) >= maxGitChangedFiles {
+		return files
+	}
+	clean := gitDisplayText(raw)
+	if clean == "" || slices.Contains(files, clean) {
+		return files
+	}
+	return append(files, clean)
+}
+
 func parseGitStatus(output string) GitStatus {
 	var status GitStatus
 	var oid string
@@ -179,15 +193,26 @@ func parseGitStatus(output string) GitStatus {
 					status.Modified++
 				}
 			}
-			if record[0] == '2' {
+			if record[0] == '1' {
+				if parts := strings.SplitN(record, " ", 9); len(parts) == 9 {
+					status.ChangedFiles = appendGitChangedFile(status.ChangedFiles, parts[8])
+				}
+			} else {
+				if parts := strings.SplitN(record, " ", 10); len(parts) == 10 {
+					status.ChangedFiles = appendGitChangedFile(status.ChangedFiles, parts[9])
+				}
 				// A rename/copy has a second NUL-delimited original path. It is
 				// not a status record, even if the filename begins with "? ".
 				i++
 			}
 		case strings.HasPrefix(record, "? "):
 			status.Untracked++
+			status.ChangedFiles = appendGitChangedFile(status.ChangedFiles, strings.TrimPrefix(record, "? "))
 		case strings.HasPrefix(record, "u "):
 			status.Conflicts++
+			if parts := strings.SplitN(record, " ", 11); len(parts) == 11 {
+				status.ChangedFiles = appendGitChangedFile(status.ChangedFiles, parts[10])
+			}
 		}
 	}
 	if status.Branch == "(detached)" && oid != "" && oid != "(initial)" {

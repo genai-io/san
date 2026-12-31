@@ -95,7 +95,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
 
 ## Models, behavior, and permissions
 
-- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, and **Auto** mode (`Fast model (System 1)` → `Reasoning models (System 2)` + editable `Switch rule`). In Auto mode, `models.fast` answers simple non-tool questions directly, triages mid-turn messages while System 2 is busy, and routes coding turns across `settings.auto` with warm-cache stickiness.
+- [Models and providers](packages/llm.md) — Separates model choice and credentials from the agent loop. `/models` manages provider connections, concrete models, and **Auto** mode (`Fast model (System 1)` → `Reasoning models (System 2)` + editable `Switch rule`). In Auto mode, `models.fast` reads a compact [live execution & workspace snapshot](concepts/auto-voice-system.md) (running tool output tail, subagent progress, blocked prompts, last error, git status, context/cost) to answer status and non-tool questions concisely, triage mid-turn messages while System 2 is busy, and route coding turns across `settings.auto` with warm-cache stickiness.
 
   `Connections and model selection -> Fast (System 1) triage & routing -> Reasoning (System 2) runtime`
 

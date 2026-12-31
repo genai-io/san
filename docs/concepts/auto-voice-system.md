@@ -7,8 +7,10 @@ The same front-end also drives single-hop multimodal `/voice` input.
 ## Roles
 
 - **System 1 (Fast model)**: stateless sidecar with **no tools** and **no direct
-  access to the full history**. Receives only a compact live snapshot (agent
-  state, System 1 & System 2 model IDs, warm cache size, up to 6 recent files,
+  access to the full history**. Receives only a compact live context snapshot
+  (agent state, active tool command & live output tail, blocked approval/question
+  prompt, last tool error, cached git branch & changed files, session context
+  usage & cost, active background tasks/subagent progress, up to 6 recent files,
   up to 6 todos, and truncated digests of the last 3 turns) plus the System 2
   candidate pool when idle.
 - **System 2 (Reasoning model)**: owns the canonical `messages[]` history, tool
@@ -27,7 +29,7 @@ The same front-end also drives single-hop multimodal `/voice` input.
        ▼                                                                  │
   ┌──────────────────────────────────────────────────────────────────┐    │
   │ System 1 · Fast Model (stateless, no tools)                      │    │
-  │ Reads: WAV/Text + Snapshot (model IDs, files, todos, last 3t)    │    │
+  │ Reads: WAV/Text + Live Snapshot (git, usage, errors, tasks, 3t)  │    │
   └────────────────────────────────┬─────────────────────────────────┘    │
                                    │                                      │
                  ┌─────────────────┴────────────────┐                     │
@@ -59,7 +61,7 @@ The same front-end also drives single-hop multimodal `/voice` input.
        ▼
   ┌──────────────────────────────────────────────────────────────────────────┐
   │ System 1 · Fast Model (stateless, no tools)                              │
-  │ Reads: WAV/Text + Live Snapshot (BUSY phase/tool, todos, last 3t)        │
+  │ Reads: WAV/Text + Live Snapshot (tool tail, subagents, blocked prompt)   │
   └─────────┬────────────────────────┬──────────────────────────┬────────────┘
             │                        │                          │
             ▼                        ▼                          ▼

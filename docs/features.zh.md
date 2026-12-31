@@ -91,7 +91,7 @@
 
 ## 模型、行为与权限
 
-- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接、具体模型以及 **Auto** 模式（`Fast model (System 1)` → `Reasoning models (System 2)` + 可编辑 `Switch rule`）。在 Auto 模式下，`models.fast` 直接快答无需工具的简单问题、在 System 2 忙碌时分流插话，并按热缓存粘性在 `settings.auto` 池中路由编码任务。
+- [模型与供应商](packages/llm.md) —— 把模型选择和凭据管理与代理循环分开。`/models` 管理供应商连接、具体模型以及 **Auto** 模式（`Fast model (System 1)` → `Reasoning models (System 2)` + 可编辑 `Switch rule`）。在 Auto 模式下，`models.fast` 读取精简的[现场执行与工作区快照](concepts/auto-voice-system.md)（运行中工具实时输出尾部、子代理进度、阻塞审批/提问、最近工具报错、git 状态与上下文/费用），在不唤醒或不打断 System 2 的前提下简短快答进度与常规问题、分流忙碌态插话，并按热缓存粘性在 `settings.auto` 池中路由编码任务。
 
   `连接与模型选择 -> Fast (System 1) 快答与路由 -> Reasoning (System 2) 主运行时`
 

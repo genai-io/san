@@ -23,6 +23,7 @@ type TaskSummary struct {
 	Kind        string
 	Description string
 	Status      string
+	Progress    string
 }
 
 type TodoSummary struct {
@@ -39,6 +40,15 @@ type Snapshot struct {
 	Busy             bool
 	ActivePhase      string
 	ActiveTool       string
+	ActiveToolDetail string
+	ActiveToolOutput string
+	BlockedPrompt    string
+	LastToolError    string
+	GitBranch        string
+	GitSummary       string
+	ContextTokens    int
+	ContextWindow    int
+	SessionCost      string
 	ActiveTasks      []TaskSummary
 	RecentFiles      []string
 	Todos            []TodoSummary
