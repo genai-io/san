@@ -338,48 +338,58 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			{label: "Voice output", status: speakDesc, on: p.state.Speak, warn: !p.state.SpeakerAvail},
 		}
 
+		footerW := max(1, innerW-2)
 		var footer []string
 		if !p.state.Ready && p.state.Issue != "" {
-			for _, wl := range wrapStyled("⚠ "+p.state.Issue, innerW, func(line string) string {
+			for _, wl := range wrapStyled("⚠ "+p.state.Issue, footerW, func(line string) string {
 				return th.Fg(th.Warning, line)
 			}) {
-				footer = append(footer, wl)
+				footer = append(footer, "  "+wl)
 			}
 		}
 		if p.state.InputDeviceEnv != "" {
-			for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved input device.", innerW, func(line string) string {
+			for _, wl := range wrapStyled("SAN_VOICE_INPUT="+p.state.InputDeviceEnv+" overrides the saved input device.", footerW, func(line string) string {
 				return th.Fg(th.Warning, line)
 			}) {
-				footer = append(footer, wl)
+				footer = append(footer, "  "+wl)
 			}
 		}
 		if p.state.DeviceListErr != "" {
-			for _, wl := range wrapStyled("⚠ "+p.state.DeviceListErr, innerW, func(line string) string {
+			for _, wl := range wrapStyled("⚠ "+p.state.DeviceListErr, footerW, func(line string) string {
 				return th.Fg(th.Warning, line)
 			}) {
-				footer = append(footer, wl)
+				footer = append(footer, "  "+wl)
 			}
 		}
 		if p.state.Status != "" && p.state.Status != p.state.Issue {
 			clr := th.Success
+			prefix := "✓ "
 			if p.state.StatusErr {
 				clr = th.Error
+				prefix = "✗ "
 			}
-			for _, wl := range wrapStyled(p.state.Status, innerW, func(line string) string {
+			for _, wl := range wrapStyled(prefix+p.state.Status, footerW, func(line string) string {
 				return th.Fg(clr, line)
 			}) {
-				footer = append(footer, wl)
+				footer = append(footer, "  "+wl)
 			}
 		}
 
-		// Mirror RenderCard's exact vertical budget so device rows never clip into footer.
+		// Lock the card to a steady height so async device discovery and status
+		// feedback never shift the overlay or rows vertically.
 		// Fixed non-device rows: Input & Output header (1) + 2 toggles (2) + spacer (1) + Input Device header (1) = 5.
+		const (
+			voiceFixedTotalRows = 13
+			voiceReservedFooter = 2
+		)
 		footerNeed := len(footer)
 		if footerNeed > 0 {
 			footerNeed++
 		}
-		bodyBudget := max(1, CardBodyHeight(ctx.Viewport.Height, false, false)-footerNeed)
-		maxDevRows := min(6, max(0, bodyBudget-5))
+		cardBudget := CardBodyHeight(ctx.Viewport.Height, false, false)
+		targetTotal := min(cardBudget, voiceFixedTotalRows)
+		reservedFooter := max(voiceReservedFooter, footerNeed)
+		maxDevRows := min(6, max(0, targetTotal-reservedFooter-5))
 		end := 0
 		if maxDevRows > 0 {
 			p.visibleDevices = min(len(opts), maxDevRows)
@@ -518,13 +528,15 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			hints = "↑/↓ navigate · Space/Enter select · m /models · r refresh · Esc close"
 		}
 
+		minBodyH := max(len(body), max(1, targetTotal-footerNeed))
+
 		return RenderCard(ctx, cols, CardFrame{
 			Glyph:         glyph,
 			Title:         "Voice",
 			Tagline:       "Input, output & device",
 			Focused:       p.focused,
 			Body:          body,
-			MinBodyHeight: len(body),
+			MinBodyHeight: minBodyH,
 			Footer:        footer,
 			Hints:         hints,
 		})

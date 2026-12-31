@@ -239,3 +239,81 @@ func TestVoicePanelUnreadyScrollMouseAndDeviceFocus(t *testing.T) {
 		}
 	}
 }
+
+func TestVoicePanelFixedHeightNoJumpAndIndentedStatus(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 100, Height: 32}}
+	state := VoiceState{
+		Enabled:         false,
+		Ready:           true,
+		FastModelLabel:  "qwen3-omni-flash",
+		RecorderBackend: "ffmpeg",
+		RecorderAvail:   true,
+		SpeakerAvail:    true,
+		SpeakerBackend:  "say",
+		DevicesLoading:  true,
+	}
+	p := NewVoicePanel(state, VoicePanelCallbacks{
+		OnToggleVoice: func(enable bool) VoiceState {
+			state.Enabled = enable
+			state.Status = "Voice mode on · Tap Space (empty input) or Ctrl+Y to speak"
+			return state
+		},
+		OnSelectDevice: func(id string) VoiceState {
+			state.InputDevice = id
+			state.Status = "Voice input device set to MacBook Pro麦克风"
+			return state
+		},
+	})
+
+	loadingFrame := p.Render(ctx, 82)
+	row0Before := -1
+	for y, idx := range p.rowY {
+		if idx == 0 {
+			row0Before = y
+		}
+	}
+
+	// Async device discovery arrives: card height must not shift.
+	state.DevicesLoading = false
+	state.DevicesLoaded = true
+	state.Devices = []VoiceDeviceOption{
+		{ID: ":0", Label: "MacBook Pro麦克风"},
+		{ID: ":1", Label: "AirPods Pro"},
+	}
+	p.SetState(state)
+	loadedFrame := p.Render(ctx, 82)
+	if len(loadedFrame) != len(loadingFrame) {
+		t.Fatalf("card height jumped after async device load: before=%d after=%d", len(loadingFrame), len(loadedFrame))
+	}
+
+	// Toggling Voice input adds a green status message: card height and row Y must stay locked.
+	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	toggledFrame := p.Render(ctx, 82)
+	if len(toggledFrame) != len(loadingFrame) {
+		t.Fatalf("card height jumped after toggle status appeared: before=%d after=%d", len(loadingFrame), len(toggledFrame))
+	}
+	row0After := -1
+	for y, idx := range p.rowY {
+		if idx == 0 {
+			row0After = y
+		}
+	}
+	if row0After != row0Before {
+		t.Fatalf("row 0 shifted vertically after toggle: before=%d after=%d", row0Before, row0After)
+	}
+
+	// Status line must share the 2-space inner indent with sections above (border + padX(2) + 2 = 4 spaces after │).
+	foundIndentedStatus := false
+	for _, line := range toggledFrame {
+		plain := ansi.Strip(line)
+		if strings.Contains(plain, "✓ Voice mode on") {
+			if !strings.HasPrefix(plain, "│    ✓ ") {
+				t.Fatalf("expected status line indented to align with sections, got %q", plain)
+			}
+			foundIndentedStatus = true
+		}
+	}
+	if !foundIndentedStatus {
+		t.Fatalf("expected indented status message in rendered card:\n%s", ansi.Strip(strings.Join(toggledFrame, "\n")))
+	}
+}
