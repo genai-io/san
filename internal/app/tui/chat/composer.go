@@ -77,13 +77,15 @@ type Composer struct {
 	selection     composerSelection
 }
 
-// VoiceIndicator overrides the input row while Push-to-Talk voice recording is
+// VoiceIndicator overrides the input row while Tap-to-Talk voice recording is
 // active, preserving any underlying composer draft.
 type VoiceIndicator struct {
-	Active bool
-	Badge  string
-	Label  string
-	Hint   string
+	Active  bool
+	Badge   string
+	Meter   string
+	Label   string
+	Warning bool
+	Hint    string
 }
 
 func NewComposer(opts ComposerOptions) *Composer {
@@ -192,15 +194,16 @@ func (c *Composer) SetMissionOffer(s string) {
 	c.editor.Changed()
 }
 
-func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
+func (c *Composer) SetVoiceIndicator(v VoiceIndicator) bool {
 	if c.voiceIndicator == v {
-		return
+		return false
 	}
 	if v.Active {
 		c.ClearSelection()
 	}
 	c.voiceIndicator = v
 	c.editor.Changed()
+	return true
 }
 
 func (c *Composer) SetVoiceReadyPrompts(placeholder, fallbackHint, draftHint string) {
@@ -533,18 +536,31 @@ func commandExpectsArgs(cmd string) bool {
 func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	th := ctx.ThemeOrDefault()
 	if c.voiceIndicator.Active {
-		badgeStyle := th.Style().Fg(th.Error).Bold()
 		var left strings.Builder
-		left.WriteString(badgeStyle.Render(c.voiceIndicator.Badge))
+		if dot, rest, ok := strings.Cut(c.voiceIndicator.Badge, " "); ok && rest != "" {
+			left.WriteString(th.Fg(th.Error, dot))
+			left.WriteString(" ")
+			left.WriteString(th.Fg(th.TextBright, rest))
+		} else {
+			left.WriteString(th.Style().Fg(th.Error).Bold().Render(c.voiceIndicator.Badge))
+		}
+		if c.voiceIndicator.Meter != "" {
+			left.WriteString("  ")
+			left.WriteString(styleVoiceMeter(th, c.voiceIndicator.Meter))
+		}
 		if c.voiceIndicator.Label != "" {
 			left.WriteString("  ")
-			left.WriteString(th.Fg(th.TextBright, c.voiceIndicator.Label))
+			labelColor := th.TextBright
+			if c.voiceIndicator.Warning {
+				labelColor = th.Warning
+			}
+			left.WriteString(th.Fg(labelColor, c.voiceIndicator.Label))
 		}
 		leftStr := left.String()
 		row := leftStr
 		if c.voiceIndicator.Hint != "" {
 			hintPlain := c.voiceIndicator.Hint
-			hintStyled := th.Fg(th.Dim, hintPlain)
+			hintStyled := styleVoiceControlHints(th, hintPlain)
 			if width-ansi.Width(leftStr)-ansi.Width(hintPlain) >= 4 {
 				row = leftStr + "    " + hintStyled
 			} else {
@@ -646,6 +662,32 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		}
 	}
 	return out
+}
+
+func styleVoiceMeter(th *theme.Theme, meter string) string {
+	var sb strings.Builder
+	for _, r := range meter {
+		s := string(r)
+		if r == '▁' {
+			sb.WriteString(th.Fg(th.Dim, s))
+		} else {
+			sb.WriteString(th.Fg(th.Accent, s))
+		}
+	}
+	return sb.String()
+}
+
+func styleVoiceControlHints(th *theme.Theme, hints string) string {
+	parts := strings.Split(hints, " · ")
+	styled := make([]string, len(parts))
+	for i, part := range parts {
+		if key, desc, ok := strings.Cut(part, " "); ok && desc != "" {
+			styled[i] = th.Fg(th.Muted, key) + " " + th.Fg(th.Dim, desc)
+		} else {
+			styled[i] = th.Fg(th.Muted, part)
+		}
+	}
+	return strings.Join(styled, th.Fg(th.Dim, " · "))
 }
 
 func styleVoiceReadyHint(th *theme.Theme, hint string) string {

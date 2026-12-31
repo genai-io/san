@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,7 @@ func (s *stubVoiceSession) Cancel() error {
 type stubVoiceRecorder struct {
 	avail    bool
 	startErr error
-	session  *stubVoiceSession
+	session  voice.RecordingSession
 	starts   int
 }
 
@@ -118,7 +119,7 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		t.Fatalf("after start: state=%v starts=%d stops=%d", h.autoVoice.phase, rec.starts, sp.stops)
 	}
 	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if !strings.Contains(recOut, "REC 00:") || !strings.Contains(recOut, "Listening…") {
+	if !strings.Contains(recOut, "● 00:") || !strings.Contains(recOut, "Listening…") {
 		t.Fatalf("expected live voice indicator inside composer, got %q", recOut)
 	}
 	if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'x'}) {
@@ -138,7 +139,7 @@ func TestHostVoicePushToTalkFlowAndBargeIn(t *testing.T) {
 		t.Fatalf("composer draft = %q, want preserved", got)
 	}
 	idleOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if strings.Contains(idleOut, "REC") || !strings.Contains(idleOut, "draft text") {
+	if strings.Contains(idleOut, "● 00:") || !strings.Contains(idleOut, "draft text") {
 		t.Fatalf("expected composer to restore draft after voice ends, got %q", idleOut)
 	}
 
@@ -630,10 +631,10 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 		t.Fatalf("after first Space: phase=%v starts=%d", h.autoVoice.phase, rec.starts)
 	}
 	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140), "\n"))
-	if !strings.Contains(recOut, "Space/Enter send · Tab edit · Esc cancel") {
+	if !strings.Contains(recOut, "Space send · Tab edit · Esc cancel") {
 		t.Fatalf("expected recording hint with Tab edit, got %q", recOut)
 	}
-	if idx := strings.Index(recOut, "Space/Enter send"); idx > 40 {
+	if idx := strings.Index(recOut, "Space send"); idx > 40 {
 		t.Fatalf("expected recording controls clustered near left status on wide terminal, got index %d in %q", idx, recOut)
 	}
 	if !h.handleGlobalKey(spaceKey) {
@@ -886,4 +887,140 @@ func TestHostSingleHopVoiceReplyDelegateBusyAndFallback(t *testing.T) {
 			t.Fatalf("exchanges = %+v, want fallback transcript handled", h.autoFast.exchanges)
 		}
 	})
+}
+
+type stubLevelVoiceSession struct {
+	stubVoiceSession
+	sample voice.LevelSample
+}
+
+func (s *stubLevelVoiceSession) ReadLevel() voice.LevelSample { return s.sample }
+
+func TestHostVoiceLiveLevelMeterAndSilenceHint(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	enableVoiceMode(h)
+	sess := &stubLevelVoiceSession{
+		stubVoiceSession: stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"},
+	}
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+	h.autoVoice.transcriber = &stubVoiceTranscriber{text: "hello"}
+
+	h.toggleVoice()
+	if !h.autoVoice.hasLevel || h.autoVoice.meterLevel != 0 {
+		t.Fatalf("expected initialized voice meter, hasLevel=%v level=%v", h.autoVoice.hasLevel, h.autoVoice.meterLevel)
+	}
+
+	renderBar := func() string {
+		return ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	}
+
+	initial := renderBar()
+	if !strings.Contains(initial, "▁▁▁▁▁▁▁") || strings.Contains(initial, "Listening…") {
+		t.Fatalf("expected clean 7-bar wave without redundant Listening…, got %q", initial)
+	}
+
+	// Silence exceeding voiceSilenceWarnAfter with no speech surfaces "No mic input".
+	h.autoVoice.recordedAt = time.Now().Add(-(voiceSilenceWarnAfter + 500*time.Millisecond))
+	h.applyVoiceLevel(voice.LevelSample{Level: 0.0, Sampled: true})
+	h.syncVoiceComposer()
+	silentBar := renderBar()
+	if !strings.Contains(silentBar, "No mic input") {
+		t.Fatalf("expected silence hint after >2.5s of silence, got %q", silentBar)
+	}
+
+	// Once speech arrives, symmetric center-peaked wave rises and warning clears.
+	h.applyVoiceLevel(voice.LevelSample{Level: 0.85, Sampled: true})
+	h.applyVoiceLevel(voice.LevelSample{Level: 1.0, Sampled: true})
+	h.applyVoiceLevel(voice.LevelSample{Level: 1.0, Sampled: true})
+	h.syncVoiceComposer()
+	activeBar := renderBar()
+	if strings.Contains(activeBar, "No mic input") || strings.Contains(activeBar, "Listening…") {
+		t.Fatalf("expected clean wave without warning after speech detected, got %q", activeBar)
+	}
+	if strings.Contains(activeBar, "▁▁▁▁▁▁▁") {
+		t.Fatalf("expected elevated wave glyphs in %q", activeBar)
+	}
+
+	// Unsampled ticks decay smoothly instead of freezing on a peak.
+	beforeDecay := h.autoVoice.meterLevel
+	h.applyVoiceLevel(voice.LevelSample{Sampled: false})
+	h.syncVoiceComposer()
+	if decayed := h.autoVoice.meterLevel; decayed >= beforeDecay || decayed <= 0 {
+		t.Fatalf("expected smooth decay on unsampled tick, got level=%v (before=%v)", decayed, beforeDecay)
+	}
+
+	// Subsequent quiet pause after speech was heard must NOT trigger a false silence warning.
+	h.applyVoiceLevel(voice.LevelSample{Level: 0.0, Sampled: true})
+	h.syncVoiceComposer()
+	if strings.Contains(renderBar(), "No mic input") {
+		t.Fatal("pausing mid-sentence after speech was heard should not show No mic input")
+	}
+
+	// Final 10 seconds surfaces countdown warning.
+	h.autoVoice.recordedAt = time.Now().Add(-(voice.MaxVoiceRecordDuration - 7500*time.Millisecond))
+	h.syncVoiceComposer()
+	if countdownBar := renderBar(); !strings.Contains(countdownBar, "8s left") && !strings.Contains(countdownBar, "7s left") {
+		t.Fatalf("expected final-10s countdown warning, got %q", countdownBar)
+	}
+
+	// Narrow widths truncate cleanly without panicking or losing timer badge.
+	for _, w := range []int{40, 60, 80} {
+		out := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, w), "\n"))
+		if !strings.Contains(out, "00:") {
+			t.Fatalf("width=%d missing timer badge: %q", w, out)
+		}
+	}
+
+	// NaN / negative / >1 level inputs clamp safely without panicking.
+	if got := renderVoiceWave(math.NaN(), 0); got != "▁▁▁▁▁▁▁" {
+		t.Fatalf("renderVoiceWave(NaN) = %q, want flat wave", got)
+	}
+	if got := renderVoiceWave(-1, 0); got != "▁▁▁▁▁▁▁" {
+		t.Fatalf("renderVoiceWave(-1) = %q, want flat wave", got)
+	}
+	if got := []rune(renderVoiceWave(2, 3)); len(got) != 7 || got[3] < got[0] || got[3] < got[6] {
+		t.Fatalf("renderVoiceWave(2) = %q, want 7-bar center-peaked wave", string(got))
+	}
+
+	// Cancelling, stopping, recorder crash, and session reset all clear meter state.
+	h.cancelVoice("")
+	if h.autoVoice.hasLevel || h.autoVoice.heardSpeech || h.autoVoice.meterLevel != 0 {
+		t.Fatalf("expected meter reset on cancel: hasLevel=%v heard=%v level=%v", h.autoVoice.hasLevel, h.autoVoice.heardSpeech, h.autoVoice.meterLevel)
+	}
+
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubLevelVoiceSession{
+		stubVoiceSession: stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"},
+	}}
+	h.toggleVoice()
+	h.stopAndTranscribeVoice(false)
+	if h.autoVoice.hasLevel || h.autoVoice.meterLevel != 0 {
+		t.Fatal("expected meter reset on stopAndTranscribeVoice")
+	}
+
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubLevelVoiceSession{
+		stubVoiceSession: stubVoiceSession{stopErr: errors.New("mic crash")},
+	}}
+	h.toggleVoice()
+	h.handleVoiceRecorderExit()
+	if h.autoVoice.hasLevel || h.autoVoice.meterLevel != 0 {
+		t.Fatal("expected meter reset on handleVoiceRecorderExit")
+	}
+
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubLevelVoiceSession{
+		stubVoiceSession: stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"},
+	}}
+	h.toggleVoice()
+	h.resetSessionScopedState()
+	if h.autoVoice.hasLevel || h.autoVoice.meterLevel != 0 {
+		t.Fatal("expected meter reset on resetSessionScopedState")
+	}
+
+	// Non-LevelReader session must never show false "No mic input…" past 2.5s.
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}}
+	h.toggleVoice()
+	h.autoVoice.recordedAt = time.Now().Add(-(voiceSilenceWarnAfter + time.Second))
+	h.syncVoiceComposer()
+	if strings.Contains(renderBar(), "No mic input") {
+		t.Fatal("session without LevelReader should stay Listening…")
+	}
 }

@@ -44,7 +44,7 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 			t.Fatalf("got (%q, %q, %v, %v)", name, bin, args, err)
 		}
 		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, "-f avfoundation -i :default") || !strings.Contains(joined, "-ar 16000") {
+		if !strings.Contains(joined, "-f avfoundation -i :default") || !strings.Contains(joined, "-ar 16000") || !strings.Contains(joined, "-flush_packets 1") {
 			t.Fatalf("unexpected ffmpeg args: %s", joined)
 		}
 	})
@@ -74,8 +74,8 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 		}
 		rAlsa := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return false }}
 		_, _, argsAlsa, err := rAlsa.buildCommand("/tmp/out.wav")
-		if err != nil || !strings.Contains(strings.Join(argsAlsa, " "), "-f alsa -i default") {
-			t.Fatalf("pure ALSA host should use -f alsa -i default, got args=%v err=%v", argsAlsa, err)
+		if err != nil || !strings.Contains(strings.Join(argsAlsa, " "), "-f alsa -i default") || !strings.Contains(strings.Join(argsAlsa, " "), "-flush_packets 1") {
+			t.Fatalf("pure ALSA host should use -f alsa -i default with -flush_packets 1, got args=%v err=%v", argsAlsa, err)
 		}
 
 		rPulse := &OSRecorder{GOOS: "linux", LookPath: onlyFFmpeg, HasPulseAudio: func() bool { return true }}
@@ -143,8 +143,8 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 		if err != nil || name != "ffmpeg" {
 			t.Fatalf("got (%q, %v)", name, err)
 		}
-		if !slices.Contains(args, "audio=Microphone (USB)") {
-			t.Fatalf("expected probed dshow device in args: %v", args)
+		if !slices.Contains(args, "audio=Microphone (USB)") || !strings.Contains(strings.Join(args, " "), "-flush_packets 1") {
+			t.Fatalf("expected probed dshow device and -flush_packets 1 in args: %v", args)
 		}
 	})
 
