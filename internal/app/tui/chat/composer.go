@@ -67,7 +67,8 @@ type Composer struct {
 	ghostSuggestion   string
 	missionOffer      string
 	promptTarget      string
-	voiceReadyHint    string
+	voicePlaceholder  string
+	voiceFallbackHint string
 	voiceDraftHint    string
 	voiceIndicator    VoiceIndicator
 
@@ -202,13 +203,15 @@ func (c *Composer) SetVoiceIndicator(v VoiceIndicator) {
 	c.editor.Changed()
 }
 
-func (c *Composer) SetVoiceReadyHints(emptyHint, draftHint string) {
-	emptyHint = strings.TrimSpace(emptyHint)
+func (c *Composer) SetVoiceReadyPrompts(placeholder, fallbackHint, draftHint string) {
+	placeholder = strings.TrimSpace(placeholder)
+	fallbackHint = strings.TrimSpace(fallbackHint)
 	draftHint = strings.TrimSpace(draftHint)
-	if c.voiceReadyHint == emptyHint && c.voiceDraftHint == draftHint {
+	if c.voicePlaceholder == placeholder && c.voiceFallbackHint == fallbackHint && c.voiceDraftHint == draftHint {
 		return
 	}
-	c.voiceReadyHint = emptyHint
+	c.voicePlaceholder = placeholder
+	c.voiceFallbackHint = fallbackHint
 	c.voiceDraftHint = draftHint
 	c.editor.Changed()
 }
@@ -542,12 +545,10 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 		if c.voiceIndicator.Hint != "" {
 			hintPlain := c.voiceIndicator.Hint
 			hintStyled := th.Fg(th.Dim, hintPlain)
-			// Right-align controls with 1-col trailing margin when space allows,
-			// mirroring the idle ◎ Ctrl+Y voice right-edge placement.
-			if gap := width - ansi.Width(leftStr) - ansi.Width(hintPlain) - 1; gap >= 3 {
-				row = leftStr + strings.Repeat(" ", gap) + hintStyled
+			if width-ansi.Width(leftStr)-ansi.Width(hintPlain) >= 4 {
+				row = leftStr + "    " + hintStyled
 			} else {
-				row = leftStr + "  " + th.Fg(th.Dim, "· "+hintPlain)
+				row = leftStr + "  " + hintStyled
 			}
 		}
 		row = ansi.Truncate(row, max(1, width), "…")
@@ -568,10 +569,15 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	}
 	innerW := max(1, width-prefixW)
 	lines := c.editor.Render(ctx, innerW)
+	inlineVoicePlaceholder := false
 	if c.editor.Text() == "" {
 		hint := c.missionOffer
 		if hint == "" && c.ghostSuggestion != "" {
 			hint = c.ghostSuggestion
+		}
+		if hint == "" && c.voicePlaceholder != "" {
+			hint = c.voicePlaceholder
+			inlineVoicePlaceholder = true
 		}
 		if hint != "" && len(lines) > 0 {
 			promptW := ansi.Width(userPromptGlyph)
@@ -598,18 +604,22 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 	}
 	c.promptWidth = prefixW + ansi.Width(userPromptGlyph)
 	c.renderedLines = append(c.renderedLines[:0], lines...)
-	if !c.selection.active && len(lines) == 1 {
-		hint := c.voiceReadyHint
-		if c.editor.Text() != "" {
+	if !c.selection.active && len(lines) > 0 {
+		var hint string
+		switch {
+		case c.editor.Text() != "":
 			hint = c.voiceDraftHint
+		case !inlineVoicePlaceholder:
+			hint = c.voiceFallbackHint
 		}
 		if hint != "" {
-			leftW := ansi.Width(lines[0])
+			targetIdx := len(lines) - 1
+			leftW := ansi.Width(lines[targetIdx])
 			hintW := ansi.Width(hint) + 1
 			if gap := width - leftW - hintW; gap >= 3 {
 				out := make([]string, len(lines))
 				copy(out, lines)
-				out[0] = lines[0] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, hint)
+				out[targetIdx] = lines[targetIdx] + strings.Repeat(" ", gap) + styleVoiceReadyHint(th, hint)
 				return out
 			}
 		}
@@ -639,9 +649,8 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func styleVoiceReadyHint(th *theme.Theme, hint string) string {
-	// Style "◎ Ctrl+Y voice" with a subtle icon + muted shortcut key + dim label.
-	if before, after, ok := strings.Cut(hint, " voice"); ok {
-		return th.Fg(th.Muted, before) + th.Fg(th.Dim, " voice"+after)
+	if before, after, ok := strings.Cut(hint, " speak"); ok {
+		return th.Fg(th.Muted, before) + th.Fg(th.Dim, " speak"+after)
 	}
 	return th.Fg(th.Dim, hint)
 }

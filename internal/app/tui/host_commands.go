@@ -60,9 +60,13 @@ func (h *Host) updateSlashSuggestions(text string) {
 				continue
 			}
 			seen[name] = true
+			desc := info.Description
+			if name == "/voice" || strings.HasPrefix(name, "/voice ") {
+				desc = h.voiceSuggestionDescription(name, desc)
+			}
 			matches = append(matches, chat.CommandSuggestion{
 				Name:        name,
-				Description: info.Description,
+				Description: desc,
 			})
 		}
 	}

@@ -177,6 +177,10 @@ func (m *ModelPicker) resolveAutoEntryChoice(entry setting.AutoModelEntry) (Mode
 	return ModelChoice{}, "", false
 }
 
+func (m *ModelPicker) OpenAutoTab() {
+	m.switchToAutoTab("")
+}
+
 func (m *ModelPicker) switchToAutoTab(focusRef string) {
 	m.activeTab = modelTabAuto
 	if focusRef != "" {

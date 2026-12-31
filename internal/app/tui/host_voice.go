@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -145,6 +146,19 @@ func (h *Host) speakVoiceReply(text string) {
 	_ = sp.Speak(h.sessionBackgroundContext(), text)
 }
 
+func (h *Host) voiceUnavailableReason() string {
+	if !h.autoFastEnabled() {
+		return "needs Auto"
+	}
+	if h.voiceCapable() {
+		return ""
+	}
+	if _, ok := h.resolveFastTarget(); !ok {
+		return "needs audio Fast model"
+	}
+	return "Fast model text-only"
+}
+
 func (h *Host) voiceCapabilityHint() string {
 	if !h.autoFastEnabled() {
 		return "Voice requires Auto mode with an audio-capable Fast model (/models → Auto)."
@@ -158,64 +172,205 @@ func (h *Host) voiceCapabilityHint() string {
 	return "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice."
 }
 
+func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.VoiceState {
+	rec := h.voiceRecorderInstance()
+	recAvail := rec.Available()
+	capHint := h.voiceCapabilityHint()
+	fastLabel := ""
+	if target, ok := h.resolveFastTarget(); ok {
+		fastLabel = target.ModelID
+	}
+	issue := capHint
+	needsModels := capHint != ""
+	if issue == "" && !recAvail {
+		issue = missingRecorderHint()
+	}
+	spAvail := false
+	if sp := h.voiceSpeakerInstance(); sp != nil {
+		spAvail = sp.Available()
+	}
+	return overlay.VoiceState{
+		Enabled:         h.voiceModeEnabled(),
+		Speak:           h.voiceSpeakEnabled(),
+		Ready:           capHint == "" && recAvail,
+		NeedsModels:     needsModels,
+		FastModelLabel:  fastLabel,
+		RecorderBackend: rec.BackendName(),
+		RecorderAvail:   recAvail,
+		SpeakerAvail:    spAvail,
+		Issue:           issue,
+		Status:          status,
+		StatusErr:       statusErr,
+	}
+}
+
+func (h *Host) openVoicePanel() {
+	panel := overlay.NewVoicePanel(h.buildVoicePanelState("", false), overlay.VoicePanelCallbacks{
+		OnToggleVoice: func(enable bool) overlay.VoiceState {
+			msg, isErr := h.applyVoiceEnabled(enable, false)
+			return h.buildVoicePanelState(msg, isErr)
+		},
+		OnToggleSpeak: func(enable bool) overlay.VoiceState {
+			msg, isErr := h.applyVoiceSpeak(enable, false)
+			return h.buildVoicePanelState(msg, isErr)
+		},
+		OnOpenModels: func() {
+			h.dismissOverlay()
+			h.openModelPickerAuto()
+		},
+		OnClose: h.dismissOverlay,
+	})
+	h.showCardOverlay(panel, 72, 74)
+}
+
+func (h *Host) voiceSuggestionDescription(name, fallback string) string {
+	enabled := h.voiceModeEnabled()
+	speak := h.voiceSpeakEnabled()
+	switch name {
+	case "/voice":
+		if !enabled {
+			return "Voice mode [off] · configure or /voice on"
+		}
+		if !h.voiceAvailable() {
+			return "Voice mode [on · " + h.voiceUnavailableReason() + "] · configure"
+		}
+		if speak {
+			return "Voice mode [on · speak on] · configure or /voice off"
+		}
+		return "Voice mode [on · speak off] · configure or /voice off"
+	case "/voice on":
+		if enabled {
+			return "Enable voice mode (active)"
+		}
+		return "Enable voice mode (Tap Space when empty, Ctrl+Y anytime)"
+	case "/voice off":
+		if !enabled {
+			return "Disable voice mode (off)"
+		}
+		return "Disable voice mode"
+	case "/voice speak":
+		if speak {
+			return "Toggle spoken voice replies (currently on)"
+		}
+		return "Toggle spoken voice replies (currently off)"
+	case "/voice speak on":
+		if speak {
+			return "Speak voice replies aloud (active)"
+		}
+		return "Speak voice replies aloud"
+	case "/voice speak off":
+		if !speak {
+			return "Keep voice replies quiet text (active)"
+		}
+		return "Keep voice replies quiet text"
+	default:
+		return fallback
+	}
+}
+
 func (h *Host) setVoiceEnabled(enable bool) {
+	_, _ = h.applyVoiceEnabled(enable, true)
+}
+
+func (h *Host) applyVoiceEnabled(enable, emitAnnotation bool) (string, bool) {
 	if enable {
 		if msg := h.voiceCapabilityHint(); msg != "" {
-			h.addAnnotation(chat.AnnotationInfo, msg)
-			h.redraw()
-			return
+			if emitAnnotation {
+				h.addAnnotation(chat.AnnotationInfo, msg)
+				h.redraw()
+			}
+			return msg, true
 		}
 		if !h.voiceRecorderInstance().Available() {
-			h.addAnnotation(chat.AnnotationWarning, missingRecorderHint())
-			h.redraw()
-			return
+			msg := missingRecorderHint()
+			if emitAnnotation {
+				h.addAnnotation(chat.AnnotationWarning, msg)
+				h.redraw()
+			}
+			return msg, true
 		}
 	} else {
 		h.stopAllVoice()
 	}
 	if err := setting.UpdateVoiceEnabledAt(enable, setting.ScopeUser); err != nil {
-		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save voice mode setting: %v", err))
-		h.redraw()
-		return
+		msg := fmt.Sprintf("Failed to save voice mode setting: %v", err)
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationError, msg)
+			h.redraw()
+		}
+		return msg, true
 	}
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
 	effective := h.voiceModeEnabled()
+	var statusMsg string
+	isErr := false
 	if effective != enable {
-		h.addAnnotation(chat.AnnotationWarning, "Saved voice mode to user settings, but project settings currently override it.")
+		statusMsg = "Saved voice mode to user settings, but project settings currently override it."
+		isErr = true
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationWarning, statusMsg)
+		}
 	} else if enable {
-		h.addAnnotation(chat.AnnotationSuccess, "Voice mode on · Tap Space (empty input) or Ctrl+Y to talk")
+		statusMsg = "Voice mode on · Tap Space (empty input) or Ctrl+Y to speak"
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationSuccess, statusMsg)
+		}
 	} else {
-		h.addAnnotation(chat.AnnotationInfo, "Voice mode off")
+		statusMsg = "Voice mode off"
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationInfo, statusMsg)
+		}
 	}
 	h.syncVoiceCapability()
 	h.refreshStatus()
 	h.redraw()
+	return statusMsg, isErr
 }
 
 func (h *Host) setVoiceSpeak(enable bool) {
+	_, _ = h.applyVoiceSpeak(enable, true)
+}
+
+func (h *Host) applyVoiceSpeak(enable, emitAnnotation bool) (string, bool) {
 	if !enable {
 		h.stopVoiceSpeech()
 	}
 	if err := setting.UpdateVoiceSpeakAt(enable, setting.ScopeUser); err != nil {
-		h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save voice reply setting: %v", err))
-		h.redraw()
-		return
+		msg := fmt.Sprintf("Failed to save voice reply setting: %v", err)
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationError, msg)
+			h.redraw()
+		}
+		return msg, true
 	}
 	if h.settings != nil {
 		_ = h.settings.Reload(h.cwd)
 	}
 	effective := h.voiceSpeakEnabled()
+	var statusMsg string
+	isErr := false
 	if effective != enable {
-		h.addAnnotation(chat.AnnotationWarning, "Saved voice reply setting to user settings, but project settings currently override it.")
+		statusMsg = "Saved voice reply setting to user settings, but project settings currently override it."
+		isErr = true
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationWarning, statusMsg)
+		}
 	} else if enable {
-		h.addAnnotation(chat.AnnotationSuccess, "Voice replies on")
+		statusMsg = "Voice replies on"
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationSuccess, statusMsg)
+		}
 	} else {
-		h.addAnnotation(chat.AnnotationInfo, "Voice replies off")
+		statusMsg = "Voice replies off"
+		if emitAnnotation {
+			h.addAnnotation(chat.AnnotationInfo, statusMsg)
+		}
 	}
 	h.refreshStatus()
 	h.redraw()
+	return statusMsg, isErr
 }
 
 func (h *Host) voiceCancelMessage() string {
@@ -228,7 +383,7 @@ func (h *Host) voiceCancelMessage() string {
 func (h *Host) handleVoiceCommand(rawArgs string) {
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(rawArgs)))
 	if len(fields) == 0 {
-		h.setVoiceEnabled(!h.voiceModeEnabled())
+		h.openVoicePanel()
 		return
 	}
 	switch fields[0] {
@@ -470,14 +625,18 @@ func (h *Host) syncVoiceComposer() {
 			Active: true,
 			Badge:  fmt.Sprintf("%s REC %02d:%02d", dot, secs/60, secs%60),
 			Label:  "Listening…",
-			Hint:   "Space/Enter send · Tab fill · Esc cancel",
+			Hint:   "Space/Enter send · Tab edit · Esc cancel",
 		})
 	default:
 		h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
-		if h.voiceAvailable() {
-			h.view.Composer.SetVoiceReadyHints("◎ Space voice", "◎ Ctrl+Y voice")
+		if h.autoVoice.phase == voiceIdle && h.voiceAvailable() {
+			h.view.Composer.SetVoiceReadyPrompts(
+				"Tap Space to speak, or type a message…",
+				"Space speak",
+				"Ctrl+Y speak",
+			)
 		} else {
-			h.view.Composer.SetVoiceReadyHints("", "")
+			h.view.Composer.SetVoiceReadyPrompts("", "", "")
 		}
 	}
 }
@@ -492,9 +651,9 @@ func (h *Host) startVoiceWait(fillDraft bool) {
 	if h.view.Wait.Active() && h.view.Wait.HasExplicitLabel() && h.view.Wait.Label() != h.autoVoice.waitLabel {
 		return
 	}
-	label := "Transcribing…"
+	label := "Transcribing… · Esc cancel"
 	if fillDraft {
-		label = "Transcribing to input…"
+		label = "Transcribing to input… · Esc cancel"
 	}
 	h.autoVoice.waitLabel = label
 	h.view.Wait.Start(label)
@@ -526,9 +685,11 @@ func (h *Host) clearVoiceWait() {
 func (h *Host) syncVoiceCapability() {
 	if !h.voiceAvailable() {
 		h.stopAllVoice()
+		h.refreshStatus()
 		return
 	}
 	h.syncVoiceComposer()
+	h.refreshStatus()
 }
 
 func (h *Host) clearVoiceStatus() {

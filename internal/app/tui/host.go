@@ -1323,6 +1323,12 @@ func (h *Host) refreshStatus() {
 			h.view.Wait.SetModel("")
 		}
 	}
+	voiceEnabled := h.voiceModeEnabled()
+	voiceAvail := h.voiceAvailable()
+	voiceUnavailable := ""
+	if voiceEnabled && !voiceAvail {
+		voiceUnavailable = h.voiceUnavailableReason()
+	}
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
@@ -1350,6 +1356,10 @@ func (h *Host) refreshStatus() {
 		DeskWaiting:         deskWaiting,
 		DeskAutonomy:        h.deskAutonomyLabel(),
 		DeskAutoWake:        h.deskMode != nil && h.deskMode.autoWakeActive,
+		VoiceEnabled:        voiceEnabled,
+		VoiceAvailable:      voiceAvail,
+		VoiceSpeak:          h.voiceSpeakEnabled(),
+		VoiceUnavailable:    voiceUnavailable,
 	})
 }
 

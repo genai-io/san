@@ -549,7 +549,7 @@ func TestHostBusyFastOverlapQueuesSafelyAndReplayPreservesModel(t *testing.T) {
 		if !h.tryIdleFast("hello", "hello", nil, func(*llm.ResolvedModel) {}) {
 			t.Fatal("expected tryIdleFast to run")
 		}
-		if !h.view.Wait.Active() || h.view.Wait.Label() != "Transcribing to input…" {
+		if !h.view.Wait.Active() || h.view.Wait.Label() != "Transcribing to input… · Esc cancel" {
 			t.Fatalf("tryIdleFast clobbered voice wait: active=%v label=%q", h.view.Wait.Active(), h.view.Wait.Label())
 		}
 	})

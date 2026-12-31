@@ -480,6 +480,14 @@ func (h *Host) reloadSettingsLive() {
 }
 
 func (h *Host) openModelPicker() {
+	h.openModelPickerAt(false)
+}
+
+func (h *Host) openModelPickerAuto() {
+	h.openModelPickerAt(true)
+}
+
+func (h *Host) openModelPickerAt(autoTab bool) {
 	if h.store == nil {
 		h.addAnnotation(chat.AnnotationWarning, "Model store unavailable.")
 		return
@@ -847,6 +855,9 @@ func (h *Host) openModelPicker() {
 		OnCancel: h.dismissOverlay,
 	})
 	picker.SetAutoConfig(h.buildAutoPoolConfig())
+	if autoTab {
+		picker.OpenAutoTab()
+	}
 	picker.SetMaxHeightPct(96)
 
 	h.showCardOverlaySized(picker, 98, 220, 96)
