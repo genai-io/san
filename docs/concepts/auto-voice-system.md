@@ -34,7 +34,7 @@ The same front-end also drives single-hop multimodal `/voice` input.
                  ▼                                  ▼                     │
   ┌──────────────────────────────┐  ┌────────────────────────────────┐    │
   │ Action: REPLY or CLARIFY     │  │ Action: DELEGATE #k            │    │
-  │ • Stream reply (+ OS TTS)    │  │ • Discard S1 draft             │    │
+  │ • Direct reply (+ OS TTS)    │  │ • Discard S1 draft             │    │
   │ • Save Q&A to Fast Buffer    │  │ • Forward typed text or voice  │    │
   │   (keeps last 2 turns)       │  │   transcript + chosen S2 model │    │
   │ ■ TURN ENDS HERE             │  └───────────────┬────────────────┘    │
@@ -94,9 +94,10 @@ never confuses its own identity with the active System 2 model.
 System 1 uses a lightweight line-oriented directive protocol (`Line 1: ACTION`,
 `Line 2+: streaming body`) rather than Tool Calling or JSON Schema:
 
-- **Lower TTFT & immediate streaming**: as soon as line 1 resolves to `REPLY`,
-  line 2 streams straight to the transcript and optional TTS without waiting for
-  JSON completion or incremental JSON unescaping.
+- **Lower TTFT & immediate streaming**: for text turns, as soon as line 1
+  resolves to `REPLY`, line 2 streams straight to the transcript (with optional
+  OS TTS on completion) without waiting for JSON completion or incremental JSON
+  unescaping.
 - **Broad multimodal compatibility**: audio-native models (such as Qwen-Omni
   streaming mode and local vLLM / MLX / `llama.cpp` servers) frequently reject or
   degrade when combining `input_audio` with `tools` or `response_format`.

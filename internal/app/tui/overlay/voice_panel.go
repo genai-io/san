@@ -52,6 +52,7 @@ type VoicePanel struct {
 	selected        int
 	deviceScroll    int
 	visibleDevices  int
+	devicesHidden   bool
 	lastViewportH   int
 	autoFocusDevice bool
 	focused         bool
@@ -81,6 +82,9 @@ func NewVoiceDevicePanel(state VoiceState, cb VoicePanelCallbacks) *VoicePanel {
 }
 
 func (p *VoicePanel) applyUpdatedState(state VoiceState) {
+	if state.Status != p.state.Status || state.StatusErr != p.state.StatusErr {
+		p.statusGen++
+	}
 	p.state = state
 	total := p.totalRows()
 	if p.selected >= total {
@@ -91,14 +95,24 @@ func (p *VoicePanel) applyUpdatedState(state VoiceState) {
 }
 
 func (p *VoicePanel) SetState(state VoiceState) {
+	if state.Status != p.state.Status || state.StatusErr != p.state.StatusErr {
+		p.statusGen++
+	}
 	p.state = state
 	if p.autoFocusDevice && state.DevicesLoaded {
 		p.autoFocusDevice = false
-		p.focusActiveDevice()
+		if !p.devicesHidden {
+			p.focusActiveDevice()
+		}
 		p.Changed()
 		return
 	}
-	p.applyUpdatedState(state)
+	total := p.totalRows()
+	if p.selected >= total {
+		p.selected = max(0, total-1)
+	}
+	p.clampDeviceScroll()
+	p.Changed()
 }
 
 func (p *VoicePanel) State() VoiceState { return p.state }
@@ -147,6 +161,9 @@ func (p *VoicePanel) deviceOptions() []VoiceDeviceOption {
 }
 
 func (p *VoicePanel) totalRows() int {
+	if p.devicesHidden {
+		return voiceToggleCount
+	}
 	return voiceToggleCount + len(p.deviceOptions())
 }
 
@@ -405,9 +422,14 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			footerNeed++
 		}
 		cardBudget := CardBodyHeight(ctx.Viewport.Height, false, false)
+		bodyBudget := max(1, cardBudget-footerNeed)
 		targetTotal := min(cardBudget, voiceFixedTotalRows)
-		reservedFooter := max(voiceReservedFooter, footerNeed)
+		reservedFooter := max(min(voiceReservedFooter, max(0, targetTotal-6)), footerNeed)
 		maxDevRows := min(6, max(0, targetTotal-reservedFooter-5))
+		p.devicesHidden = maxDevRows == 0
+		if p.devicesHidden && p.selected >= voiceToggleCount {
+			p.selected = voiceToggleCount - 1
+		}
 		end := 0
 		if maxDevRows > 0 {
 			p.visibleDevices = min(len(opts), maxDevRows)
@@ -450,7 +472,9 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 			labelText := ansi.Truncate(r.label, max(1, labelCol-2), "…")
 			pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
-			p.rowY[bodyStartY+len(body)] = i
+			if len(body) < bodyBudget {
+				p.rowY[bodyStartY+len(body)] = i
+			}
 			if isSel {
 				body = append(body, renderSurfaceRow(th, innerW,
 					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
@@ -506,7 +530,9 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 				}
 				labelText := ansi.Truncate(opt.Label, maxLabelW, "…")
 				pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
-				p.rowY[bodyStartY+len(body)] = rowIdx
+				if len(body) < bodyBudget {
+					p.rowY[bodyStartY+len(body)] = rowIdx
+				}
 				if isSel {
 					spans := []surfaceSpan{
 						{text: "▎", style: th.Style().Fg(th.Focus).Bold()},

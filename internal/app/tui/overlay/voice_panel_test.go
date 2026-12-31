@@ -332,4 +332,52 @@ func TestVoicePanelFixedHeightNoJumpAndIndentedStatus(t *testing.T) {
 	if len(clearedFrame) != len(loadingFrame) {
 		t.Fatalf("card height shifted after status auto-cleared: before=%d after=%d", len(loadingFrame), len(clearedFrame))
 	}
+
+	// SetState mutating Status bumps StatusGen so an earlier timer cannot clear the newer status.
+	p.SetStatus("First status", false)
+	oldGen := p.StatusGen()
+	nextState := p.State()
+	nextState.Status = "Updated via SetState"
+	p.SetState(nextState)
+	p.ClearStatusIfGen(oldGen)
+	if p.State().Status != "Updated via SetState" {
+		t.Fatalf("SetState did not bump StatusGen: status=%q", p.State().Status)
+	}
+
+	// Tight viewport with multi-line Issue footer: rowY must never spill onto footer rows,
+	// and keyboard navigation must not select hidden device rows.
+	pickedHidden := false
+	tight := NewVoicePanel(VoiceState{
+		Ready:       false,
+		NeedsModels: true,
+		Issue:       "Current Fast model (System 1) is text-only. Pick an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto to enable voice.",
+		Devices:     []VoiceDeviceOption{{ID: ":0", Label: "Built-in Mic"}},
+	}, VoicePanelCallbacks{
+		OnSelectDevice: func(id string) VoiceState {
+			pickedHidden = true
+			return VoiceState{}
+		},
+	})
+	tightCtx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 82, Height: 15}}
+	tightLines := tight.Render(tightCtx, 78)
+	if !tight.devicesHidden {
+		t.Fatalf("expected devices hidden on tight 15-row viewport with 2-line Issue")
+	}
+	cardBudget := CardBodyHeight(tightCtx.Viewport.Height, false, false)
+	bodyStart := CardBodyStartY(false, false)
+	for y, idx := range tight.rowY {
+		if y < bodyStart || y >= bodyStart+max(1, cardBudget-3) || y >= len(tightLines)-3 {
+			t.Fatalf("rowY[%d]=%d spilled past clipped body (cardBudget=%d totalLines=%d)", y, idx, cardBudget, len(tightLines))
+		}
+	}
+	for range 5 {
+		tight.HandleKey(term.KeyEvent{Code: term.KeyDown})
+		if tight.selected >= voiceToggleCount {
+			t.Fatalf("navigation selected hidden device row %d", tight.selected)
+		}
+	}
+	tight.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if pickedHidden {
+		t.Fatal("Enter triggered OnSelectDevice while devices were hidden")
+	}
 }

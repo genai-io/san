@@ -55,6 +55,7 @@ type autoVoiceState struct {
 	meterTick    uint64
 	heardSpeech  bool
 	hasLevel     bool
+	micReady     bool
 	fillComposer bool
 	waitLabel    string
 	tickerStop   chan struct{}
@@ -837,6 +838,7 @@ func (h *Host) resetVoiceMeter() {
 	h.autoVoice.meterTick = 0
 	h.autoVoice.heardSpeech = false
 	h.autoVoice.hasLevel = false
+	h.autoVoice.micReady = false
 }
 
 func (h *Host) applyVoiceLevel(sample voice.LevelSample) {
@@ -854,6 +856,7 @@ func (h *Host) applyVoiceLevel(sample voice.LevelSample) {
 		}
 		return
 	}
+	h.autoVoice.micReady = true
 	target := sample.Level
 	if math.IsNaN(target) || target < 0 {
 		target = 0
@@ -956,6 +959,8 @@ func (h *Host) syncVoiceComposer() bool {
 			if !h.autoVoice.heardSpeech && elapsed >= voiceSilenceWarnAfter {
 				label = "No mic input"
 				warn = true
+			} else if !h.autoVoice.micReady {
+				label = "Opening mic…"
 			}
 		}
 		if rem := voice.MaxVoiceRecordDuration - elapsed; rem > 0 && rem <= voiceCountdownWindow {
@@ -1177,7 +1182,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			text = strings.TrimSpace(text)
 			if text == "" {
 				closeRec()
-				h.showVoiceStatus("No speech detected")
+				h.showVoiceStatus("No speech detected — wait for mic wave before speaking")
 				return
 			}
 			if fill {

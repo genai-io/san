@@ -44,8 +44,10 @@ func TestOSRecorderBackendSelection(t *testing.T) {
 			t.Fatalf("got (%q, %q, %v, %v)", name, bin, args, err)
 		}
 		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, "-f avfoundation -i :default") || !strings.Contains(joined, "-ar 16000") || !strings.Contains(joined, "-flush_packets 1") {
-			t.Fatalf("unexpected ffmpeg args: %s", joined)
+		for _, want := range []string{"-fflags nobuffer", "-flags low_delay", "-probesize 32", "-analyzeduration 0", "-f avfoundation -i :default", "-ar 16000", "-flush_packets 1"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("expected %q in ffmpeg args: %s", want, joined)
+			}
 		}
 	})
 
