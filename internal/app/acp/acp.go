@@ -318,6 +318,7 @@ func (h *acpHost) open(ctx context.Context, req protocol.NewSessionRequest, resu
 	s.runtimeBuildParams = agentruntime.BuildParams{SessionID: opened.ID(), CWD: req.CWD, DocsDir: agentruntime.EnsureDocsDir(), Provider: h.provider, ModelID: modelID,
 		MaxTokens: setting.DefaultMaxTokens, Skills: skills, Plugins: plugins, PluginRoot: s.runtime.PluginRoot,
 		DeferredTools: s.deferredOverrides,
+		DisableImages: !setting.New(settings).AllowImageInput(),
 		DeferredMCP:   s.mcpDeferredTools,
 		FileViews:     fs.NewFileViews(), ShellDirHelp: acpShellDirHelp,
 		ToolResponse: func(callID string, response any) { s.toolResponses.Store(callID, response) },

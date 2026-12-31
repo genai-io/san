@@ -332,6 +332,25 @@ func TestAutoMemory(t *testing.T) {
 	}
 }
 
+func TestAllowImageInput(t *testing.T) {
+	on, off := true, false
+	t.Setenv("SAN_DISABLE_IMAGE_INPUT", "")
+	if !New(NewData()).AllowImageInput() {
+		t.Fatal("unset allowImageInput must default on")
+	}
+	if New(&Data{AllowImageInput: &off}).AllowImageInput() {
+		t.Fatal(`"allowImageInput": false must disable image input`)
+	}
+	merged := mergeSettings(&Data{AllowImageInput: &on}, &Data{AllowImageInput: &off})
+	if New(merged).AllowImageInput() {
+		t.Fatal("higher-priority allowImageInput=false must override true")
+	}
+	t.Setenv("SAN_DISABLE_IMAGE_INPUT", "1")
+	if New(&Data{AllowImageInput: &on}).AllowImageInput() {
+		t.Fatal("SAN_DISABLE_IMAGE_INPUT=1 must override settings")
+	}
+}
+
 // NewLoaderWithOptions creates a loader with custom options.
 func NewLoaderWithOptions(userDir, projectDir string, claudeCompat bool) *Loader {
 	return &Loader{

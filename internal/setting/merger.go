@@ -31,6 +31,7 @@ func mergeSettings(base, overlay *Data) *Data {
 	result.StreamIdleTimeout = coalesce(overlay.StreamIdleTimeout, base.StreamIdleTimeout)
 	result.HookUITimeout = coalesce(overlay.HookUITimeout, base.HookUITimeout)
 	result.AllowBypass = coalescePtr(overlay.AllowBypass, base.AllowBypass)
+	result.AllowImageInput = coalescePtr(overlay.AllowImageInput, base.AllowImageInput)
 	result.AutoUpdate = coalescePtr(overlay.AutoUpdate, base.AutoUpdate)
 	result.AutoMemory = coalescePtr(overlay.AutoMemory, base.AutoMemory)
 	result.AutoMemoryDirectory = coalesce(overlay.AutoMemoryDirectory, base.AutoMemoryDirectory)

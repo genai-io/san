@@ -37,9 +37,10 @@ func IsAgentToolName(name string) bool {
 //
 // Getters are evaluated at schema build time and may be nil.
 type SchemaOptions struct {
-	MCPTools     func() []core.ToolSchema
-	AgentCatalog func() string // summaries of enabled predefined agents
-	ShellDirHelp string        // host-specific cwd persistence guidance
+	MCPTools      func() []core.ToolSchema
+	AgentCatalog  func() string // summaries of enabled predefined agents
+	ShellDirHelp  string        // host-specific cwd persistence guidance
+	DisableImages bool          // omit image-reading capability from tool schemas
 }
 
 // builtinToolOrder is the canonical order the built-in tools are presented to
@@ -84,6 +85,12 @@ func GetToolSchemasWith(opts SchemaOptions) []core.ToolSchema {
 		if opts.ShellDirHelp != "" {
 			if aware, ok := t.(ShellDirectoryAwareTool); ok {
 				tools = append(tools, aware.SchemaWithDirectoryHelp(opts.ShellDirHelp))
+				continue
+			}
+		}
+		if opts.DisableImages {
+			if aware, ok := t.(ImageAwareTool); ok {
+				tools = append(tools, aware.SchemaWithImages(false))
 				continue
 			}
 		}

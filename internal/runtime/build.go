@@ -65,6 +65,7 @@ type BuildParams struct {
 	Persona system.Persona
 
 	DisabledTools  map[string]bool
+	DisableImages  bool            // policy-level opt-out of image input
 	DeferredTools  map[string]bool // true defers built-in/native tools behind ToolSearch/ToolCall
 	DeferredActive bool            // keeps ToolSearch/ToolCall registered for deferred MCP sessions
 	DeferredMCP    func() []core.Tool
@@ -177,15 +178,52 @@ func (p BuildParams) hasGH() bool {
 	return false
 }
 
+// StripToolImages wraps tools to omit ai.BlockImage outputs whenever image
+// input is disabled by policy or unsupported by the active model.
+func StripToolImages(tools []core.Tool, disableImages bool, provider llm.Provider, modelID string) []core.Tool {
+	mode := resolveImageMode(disableImages, provider, modelID)
+	if mode == fs.ImagesAllowed || len(tools) == 0 {
+		return tools
+	}
+	reason := imageOmitReason(mode)
+	out := make([]core.Tool, len(tools))
+	for i, t := range tools {
+		out[i] = tool.StripImages(t, reason)
+	}
+	return out
+}
+
+func resolveImageMode(disableImages bool, provider llm.Provider, modelID string) fs.ImageMode {
+	if disableImages {
+		return fs.ImagesBlockedByPolicy
+	}
+	if provider != nil && modelID != "" && !llm.SupportsImages(provider, modelID) {
+		return fs.ImagesUnsupported
+	}
+	return fs.ImagesAllowed
+}
+
+func (p BuildParams) imageMode() fs.ImageMode {
+	return resolveImageMode(p.DisableImages, p.Provider, p.ModelID)
+}
+
+func imageOmitReason(mode fs.ImageMode) string {
+	if mode == fs.ImagesBlockedByPolicy {
+		return "image input is disabled by policy"
+	}
+	return "current model does not support image input"
+}
+
 // Schemas returns the built-in tool definitions these params produce: the
 // standard set after the disabled-tools filter, plus any conditional extras.
 // MCP tools are not included — they arrive as ready-made core.Tools rather
 // than schemas, and are wired in separately.
 func (p BuildParams) Schemas() []core.ToolSchema {
 	return (&tool.Set{
-		Disabled:     p.DisabledTools,
-		AgentCatalog: p.AgentCatalog,
-		ShellDirHelp: p.ShellDirHelp,
+		Disabled:      p.DisabledTools,
+		AgentCatalog:  p.AgentCatalog,
+		ShellDirHelp:  p.ShellDirHelp,
+		DisableImages: p.imageMode() != fs.ImagesAllowed,
 	}).Tools()
 }
 
@@ -223,11 +261,18 @@ func (p BuildParams) applyTools(
 		}
 		tools.Add(t, "native:"+name)
 	}
+	imgMode := p.imageMode()
+	wrapTool := func(t core.Tool) core.Tool {
+		if imgMode == fs.ImagesAllowed {
+			return t
+		}
+		return tool.StripImages(t, imageOmitReason(imgMode))
+	}
 	for _, t := range p.MCPTools {
 		if p.DisabledTools[t.Schema().Name] {
 			continue
 		}
-		tools.Add(t, "mcp:"+t.Schema().Name)
+		tools.Add(wrapTool(t), "mcp:"+t.Schema().Name)
 	}
 	var deferredCatalog func() []core.Tool
 	hasDeferredMCP := p.DeferredActive || (p.DeferredMCP != nil && len(p.DeferredMCP()) > 0)
@@ -236,7 +281,9 @@ func (p BuildParams) applyTools(
 		catalog := func() []core.Tool {
 			var extra []core.Tool
 			if deferredMCP != nil {
-				extra = deferredMCP()
+				for _, t := range deferredMCP() {
+					extra = append(extra, wrapTool(t))
+				}
 			}
 			out := make([]core.Tool, 0, len(deferredStatic)+len(extra))
 			out = append(out, deferredStatic...)
@@ -263,7 +310,9 @@ func (p BuildParams) applyTools(
 			direct := tools.All()
 			var extra []core.Tool
 			if deferredMCP != nil {
-				extra = deferredMCP()
+				for _, t := range deferredMCP() {
+					extra = append(extra, wrapTool(t))
+				}
 			}
 			out := make([]core.Tool, 0, len(direct)+len(deferredStatic)+len(extra))
 			out = append(out, direct...)
@@ -338,6 +387,7 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 
 	client := llm.NewClient(p.Provider, p.ModelID, p.MaxTokens)
 	client.SetThinkingEffort(p.ThinkingEffort)
+	client.SetDisableImages(p.DisableImages)
 
 	sys := p.System()
 
@@ -364,9 +414,11 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 		SkillsDir:      skillsDir,
 	}
 
+	imgMode := p.imageMode()
 	schemas := p.Schemas()
 	var adaptOpts []tool.AdaptOption
 	toolContext := func(ctx context.Context) context.Context {
+		ctx = fs.WithImageMode(ctx, imgMode)
 		ctx = tool.WithMessageSource(ctx, "", 0)
 		if p.Recording != nil {
 			snapshot := p.Recording.Snapshot()
@@ -445,6 +497,9 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 	compactClient := client
 	if p.CompactClient != nil {
 		compactClient = p.CompactClient
+		if p.DisableImages {
+			compactClient.SetDisableImages(true)
+		}
 	}
 	cache := p.FileCache
 	compactFunc := func(ctx context.Context, msgs []core.Message) (core.Compaction, error) {
@@ -490,10 +545,7 @@ func buildAgent(p BuildParams, opts ...buildOption) (core.Agent, *PermissionGate
 			TokensBefore: tokensBefore,
 			Details:      details,
 		})
-		summarizeMsgs := toSummarize
-		if compactClient != client {
-			summarizeMsgs = compactClient.RequestMessages(toSummarize)
-		}
+		summarizeMsgs := compactClient.RequestMessages(toSummarize)
 		text, incremental := core.PrepareCompactionText(summarizeMsgs, core.CompactionTextOptions{SplitTurn: splitTurn})
 		resp, err := compactClient.CompleteUncached(ctx, system.ResolveCompactPrompt(p.CompactionPolicy, incremental), []core.Message{core.UserMessage(text, nil)}, nil, core.CompactMaxTokens, scope.Admission())
 		if err != nil {

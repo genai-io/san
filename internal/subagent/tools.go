@@ -65,11 +65,16 @@ func within(selectors []string, name string) bool {
 
 // workerSchemas is shared by preparation and every attempt (initial, fallback or continuation).
 func (e *Executor) workerSchemas(config *AgentConfig, mode PermissionMode, ceiling []string) []core.ToolSchema {
+	return e.buildWorkerSchemas(config, mode, ceiling, e.disableImages())
+}
+
+func (e *Executor) buildWorkerSchemas(config *AgentConfig, mode PermissionMode, ceiling []string, disableImages bool) []core.ToolSchema {
 	var mcp func() []core.ToolSchema
 	if e.mcpServers != nil {
 		mcp = e.mcpServers.ToolSchemas
 	}
 	set := newAgentToolSet(config.AllowTools.Names(), config.DenyTools.BareNames(), e.disabledToolsSnapshot(), mcp)
+	set.DisableImages = disableImages
 	schemas := filterSchemasForPermission(set.Tools(), mode, config.AllowTools, e.interactions != nil || e.permissionResolver != nil)
 	parent := e.parentCeiling()
 	return slices.DeleteFunc(schemas, func(s core.ToolSchema) bool {

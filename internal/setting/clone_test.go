@@ -31,6 +31,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		Theme:                   "dark",
 		SearchProvider:          "exa",
 		AllowBypass:             &yes,
+		AllowImageInput:         &no,
 		AutoUpdate:              &no,
 		AutoMemory:              &no,
 		AutoMemoryDirectory:     "~/notes",

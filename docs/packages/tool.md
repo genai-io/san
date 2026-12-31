@@ -54,7 +54,7 @@ func ResetDefaultRegistry()           // test-only
 Delegate only for a clear benefit and with little need for prior conversation
 context; otherwise work directly.
 
-## Image generation
+## Image generation & image input
 
 `GenerateImage` (`internal/tool/image`) generates or edits images through
 `sdk-go/pkg/ai.ImageClient` (OpenAI Images, Google Gemini/Vertex, OpenRouter,
@@ -63,6 +63,15 @@ one image model is configured or discoverable from connected providers, saves
 full-resolution output to disk (`output_path` or a temp path), and attaches a
 normalized preview to the tool result for model inspection, inline TUI display,
 and browser preview (`/export` and `san inspector`).
+
+Visual image input (`Read` image files, TUI clipboard/file attachments, and MCP
+image passthrough) is gated independently from `GenerateImage`:
+
+- Models that do not accept image input omit image-file support from the `Read`
+  schema, reject `Read` calls on image files cleanly, and omit image blocks from
+  tool results and outgoing requests (for both main sessions and subagents).
+- Setting `"allowImageInput": false` in `settings.json` / `managed-settings.json`
+  (or `SAN_DISABLE_IMAGE_INPUT=1`) disables image input across all channels.
 
 ## Shell arguments
 

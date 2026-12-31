@@ -25,4 +25,17 @@ func TestRequestMessagesFiltersNestedImagesWithoutChangingHistory(t *testing.T) 
 	if !reflect.DeepEqual(vision, messages) {
 		t.Fatal("vision request changed native blocks")
 	}
+
+	policyDisabled := NewClient(plainProvider{}, "m", 100)
+	policyDisabled.SetDisableImages(true)
+	if policyDisabled.SupportsImages() {
+		t.Fatal("SupportsImages should be false when disabled by policy")
+	}
+	stripped := policyDisabled.RequestMessages(messages)
+	if len(stripped[0].Content) != 2 || len(stripped[1].ToolResults()[0].Content) != 1 {
+		t.Fatalf("policy-disabled client did not strip images: %+v", stripped)
+	}
+	if len(messages[0].Content) != 3 {
+		t.Fatal("policy stripping mutated original messages")
+	}
 }

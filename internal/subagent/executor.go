@@ -64,6 +64,7 @@ type Executor struct {
 	mcpServers                 *mcp.ServerSet      // tool schemas, execution, per-subagent server sets
 	disabledToolsMu            sync.RWMutex
 	disabledTools              map[string]bool // effective global disabled tools, copied on set/read
+	imagesDisabled             bool            // policy-level opt-out of image input
 	tasks                      *task.RunSet
 	messaging                  bool
 	permissionResolver         func(*session.Session, bool, tool.AgentInteractionSource) tool.Resolver
@@ -200,6 +201,30 @@ func (e *Executor) disabledToolsSnapshot() map[string]bool {
 	e.disabledToolsMu.RLock()
 	defer e.disabledToolsMu.RUnlock()
 	return maps.Clone(e.disabledTools)
+}
+
+// SetDisableImages enforces a policy-level opt-out of image input across
+// subsequently built subagents.
+func (e *Executor) SetDisableImages(disabled bool) {
+	e.disabledToolsMu.Lock()
+	e.imagesDisabled = disabled
+	e.disabledToolsMu.Unlock()
+}
+
+func (e *Executor) disableImages() bool {
+	e.disabledToolsMu.RLock()
+	defer e.disabledToolsMu.RUnlock()
+	return e.imagesDisabled
+}
+
+func (e *Executor) imageMode(provider llm.Provider, modelID string) fs.ImageMode {
+	if e.disableImages() {
+		return fs.ImagesBlockedByPolicy
+	}
+	if provider != nil && modelID != "" && !llm.SupportsImages(provider, modelID) {
+		return fs.ImagesUnsupported
+	}
+	return fs.ImagesAllowed
 }
 
 // SetSessions binds persistence before launching workers. A nil parent creates
@@ -694,7 +719,8 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 		}
 	}
 
-	schemas := e.workerSchemas(rc.config, rc.permMode, rc.ceiling)
+	imgMode := e.imageMode(rc.provider, rc.modelID)
+	schemas := e.buildWorkerSchemas(rc.config, rc.permMode, rc.ceiling, imgMode != fs.ImagesAllowed)
 	brief := rc.brief
 	brief.ToolConstraints = effectiveToolConstraints(rc.config, rc.permMode, schemas)
 	brief.ToolGuidance = fileReadToolGuidance(schemas, rc.permMode)
@@ -741,6 +767,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 			return "", fmt.Errorf("worker execution directory was not authorized")
 		}),
 		tool.WithToolContext(func(ctx context.Context) context.Context {
+			ctx = fs.WithImageMode(ctx, imgMode)
 			ctx = task.WithRunSet(task.WithSessionID(ctx, run.parentID()), e.taskPool())
 			if e.toolContext != nil {
 				ctx = e.toolContext(ctx, rc.config.SourceFile)
@@ -774,7 +801,14 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 
 	// Add MCP tool executors
 	if e.mcpServers != nil {
+		omitReason := "current model does not support image input"
+		if imgMode == fs.ImagesBlockedByPolicy {
+			omitReason = "image input is disabled by policy"
+		}
 		for _, t := range mcp.AsCoreTools(schemas, e.mcpServers) {
+			if imgMode != fs.ImagesAllowed {
+				t = tool.StripImages(t, omitReason)
+			}
 			tools.Add(t, "mcp:"+t.Schema().Name)
 		}
 	}
@@ -801,6 +835,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	})
 
 	llmClient := llm.NewClient(rc.provider, rc.modelID, 0)
+	llmClient.SetDisableImages(e.disableImages())
 	if rc.effort != "" {
 		llmClient.SetThinkingEffort(rc.effort)
 	}
@@ -814,6 +849,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 			compactClient = llm.NewFailingClient(err)
 		} else if !resolved.SameTarget(workerTarget) || resolved.ThinkingEffort != workerTarget.ThinkingEffort {
 			if c := resolved.Client(e.modelRouter.Store(), 0); c != nil {
+				c.SetDisableImages(e.disableImages())
 				compactClient = c
 			}
 		}
@@ -821,6 +857,7 @@ func (e *Executor) buildAgent(ctx context.Context, run *preparedRun, onToolExec 
 	agentConfig := core.Config{
 		Inference: core.InferenceConfig{
 			ResolveClient: llmClient.TurnClient,
+			AdaptMessages: llmClient.RequestMessages,
 			Options:       llmClient.CallOptions,
 		},
 		Compaction: core.CompactionConfig{

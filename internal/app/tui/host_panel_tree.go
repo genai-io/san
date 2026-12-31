@@ -18,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
 	"github.com/genai-io/san/internal/setting"
+	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/sdk-go/pkg/ai"
 	"github.com/genai-io/tui-go/ansi"
 )
@@ -493,6 +494,8 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 		collectLabels(r)
 	}
 
+	toolCalls := indexTreeTools(root)
+
 	var items []overlay.TreeNodeItem
 	var walk func(vn *viewNode, prefix string, isLast, isRoot, forked bool)
 	walk = func(vn *viewNode, prefix string, isLast, isRoot, forked bool) {
@@ -506,16 +509,20 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 				childPrefix = prefix + "│  "
 			}
 		}
-		kind, preview, fullText := describeTreeEvent(tree, vn.node.Event, effectiveLabels)
+		desc := describeTreeEvent(tree, vn.node.Event, effectiveLabels, toolCalls)
 		items = append(items, overlay.TreeNodeItem{
 			Seq:            vn.node.Seq,
 			Prefix:         nodePrefix,
-			Kind:           kind,
+			Kind:           desc.kind,
 			Label:          vn.label,
-			Preview:        preview,
-			FullText:       fullText,
+			Preview:        desc.preview,
+			Meta:           desc.meta,
+			Time:           treeNodeTime(vn.node.Event.Time),
+			FullText:       desc.fullText,
 			OnActiveBranch: onBranch[vn.node.Seq],
 			IsHead:         vn.isHead,
+			HasError:       desc.hasError,
+			IsToolCall:     desc.isToolCall,
 		})
 		isFork := len(vn.children) > 1
 		for i, c := range vn.children {
@@ -529,44 +536,252 @@ func buildTreeOverlayData(tree session.Tree, mode overlay.TreeFilterMode) ([]ove
 	return items, max(1, branchCount), effectiveLabels, rolledLabelSeqs
 }
 
-func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[uint64]string) (kind, preview, fullText string) {
+type treeToolInfo struct {
+	Name   string
+	Detail string
+}
+
+type treeRowInfo struct {
+	kind       string
+	preview    string
+	fullText   string
+	meta       string
+	hasError   bool
+	isToolCall bool
+}
+
+func treeNodeTime(raw int64) string {
+	if raw <= 0 {
+		return ""
+	}
+	ts := time.UnixMilli(raw)
+	if raw < 1e12 {
+		ts = time.Unix(raw, 0)
+	}
+	return ts.Local().Format("15:04")
+}
+
+func indexTreeTools(root *session.Node) map[string]treeToolInfo {
+	index := make(map[string]treeToolInfo)
+	if root == nil {
+		return index
+	}
+	var visit func(n *session.Node)
+	visit = func(n *session.Node) {
+		if p, ok := n.Event.Payload.(*session.MessageAppendPayload); ok {
+			for _, m := range p.Messages {
+				for _, tc := range m.ToolCalls() {
+					if tc.ID != "" {
+						index[tc.ID] = summarizeTreeTool(tc)
+					}
+				}
+			}
+		}
+		for _, c := range n.Children {
+			visit(c)
+		}
+	}
+	visit(root)
+	return index
+}
+
+func clipOneLine(s string, maxRunes int) string {
+	return clipRunes(strings.Join(strings.Fields(s), " "), maxRunes)
+}
+
+func summarizeTreeTool(tc ai.ToolCall) treeToolInfo {
+	effName, effInput := tool.ResolveToolCall(tc.Name, tc.Input)
+	info := treeToolInfo{Name: chat.ToolDisplayName(effName)}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(effInput), &args); err != nil || args == nil {
+		return info
+	}
+	if effName == tool.ToolToolSearch {
+		if rawSel, ok := args["select"].([]any); ok {
+			var names []string
+			for _, item := range rawSel {
+				if s, ok := item.(string); ok {
+					if trimmed := strings.TrimSpace(s); trimmed != "" {
+						names = append(names, chat.ToolDisplayName(trimmed))
+					}
+				}
+			}
+			if len(names) > 0 {
+				info.Detail = clipOneLine(strings.Join(names, ", "), 60)
+				return info
+			}
+		}
+	}
+	if action, ok := args["action"].(string); ok {
+		action = strings.TrimSpace(action)
+		if action != "" {
+			for _, key := range []string{"name", "target", "agent", "description", "prompt"} {
+				if raw, ok := args[key].(string); ok {
+					if val := clipOneLine(raw, 48); val != "" {
+						info.Detail = action + " " + val
+						return info
+					}
+				}
+			}
+			info.Detail = clipOneLine(action, 60)
+			return info
+		}
+	}
+	for _, key := range []string{"file_path", "path", "command", "pattern", "query", "url", "output_path", "skill", "agent", "name", "prompt", "description"} {
+		if raw, ok := args[key]; ok {
+			if s, ok := raw.(string); ok {
+				if clean := clipOneLine(s, 60); clean != "" {
+					info.Detail = clean
+					return info
+				}
+			}
+		}
+	}
+	return info
+}
+
+func formatTreeTool(info treeToolInfo, isErr bool) string {
+	out := info.Name
+	if out == "" {
+		out = "tool"
+	}
+	if info.Detail != "" {
+		out += " " + info.Detail
+	}
+	if isErr {
+		out += " [err]"
+	}
+	return out
+}
+
+func joinTreeTools(parts []string) string {
+	if len(parts) > 2 {
+		return fmt.Sprintf("%s, %s (+%d)", parts[0], parts[1], len(parts)-2)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[uint64]string, toolCalls map[string]treeToolInfo) treeRowInfo {
 	clean := func(s string) string {
 		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	}
+	timeStr := treeNodeTime(e.Time)
+	joinMeta := func(parts ...string) string {
+		var out []string
+		for _, p := range parts {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		return strings.Join(out, " · ")
+	}
 	switch p := e.Payload.(type) {
 	case *session.SessionCreatePayload:
-		return "root", p.AgentID, p.AgentID
+		return treeRowInfo{kind: "root", preview: p.AgentID, fullText: p.AgentID, meta: timeStr}
 	case *session.MessageAppendPayload:
 		if len(p.Messages) == 0 {
-			return "msg", "", ""
+			return treeRowInfo{kind: "msg", meta: timeStr}
 		}
 		m := p.Messages[0]
 		switch m.Role {
 		case ai.RoleUser:
 			if trs := m.ToolResults(); len(trs) > 0 {
-				txt := fmt.Sprintf("[%d tool result(s)]", len(trs))
-				return "tool", txt, txt
+				parts := make([]string, 0, len(trs))
+				errCount := 0
+				for _, tr := range trs {
+					if tr.IsError {
+						errCount++
+					}
+					info := toolCalls[tr.ToolCallID]
+					if info.Name == "" && tr.ToolName != "" {
+						info.Name = chat.ToolDisplayName(tr.ToolName)
+					}
+					part := formatTreeTool(info, false)
+					if info.Detail == "" {
+						if snippet := clipOneLine(tr.Content.Text(), 50); snippet != "" {
+							part += ": " + snippet
+						}
+					}
+					if tr.IsError {
+						part += " [err]"
+					}
+					parts = append(parts, part)
+				}
+				countMeta := fmt.Sprintf("%d result", len(trs))
+				if len(trs) > 1 {
+					countMeta += "s"
+				}
+				if errCount > 0 {
+					errWord := "error"
+					if errCount > 1 {
+						errWord = "errors"
+					}
+					countMeta += fmt.Sprintf(" (%d %s)", errCount, errWord)
+				}
+				return treeRowInfo{
+					kind:     "tool",
+					preview:  joinTreeTools(parts),
+					fullText: strings.Join(parts, "\n"),
+					meta:     joinMeta(timeStr, countMeta),
+					hasError: errCount > 0,
+				}
 			}
 			raw := stripSystemReminders(m.Text())
-			return "user", clean(raw), raw
+			return treeRowInfo{kind: "user", preview: clean(raw), fullText: raw, meta: timeStr}
 		case ai.RoleAssistant:
 			raw := strings.TrimSpace(m.Text())
 			txt := clean(raw)
-			if txt == "" && len(m.ToolCalls()) > 0 {
-				txt = fmt.Sprintf("[%d tool call(s)]", len(m.ToolCalls()))
-				raw = txt
+			tcs := m.ToolCalls()
+			if txt == "" {
+				if len(tcs) > 0 {
+					parts := make([]string, 0, len(tcs))
+					for _, tc := range tcs {
+						parts = append(parts, formatTreeTool(summarizeTreeTool(tc), false))
+					}
+					callMeta := fmt.Sprintf("%d tool call", len(tcs))
+					if len(tcs) > 1 {
+						callMeta += "s"
+					}
+					return treeRowInfo{
+						kind:       "ai",
+						preview:    joinTreeTools(parts),
+						fullText:   strings.Join(parts, "\n"),
+						meta:       joinMeta(timeStr, callMeta),
+						isToolCall: true,
+					}
+				}
+				for _, b := range m.Content {
+					switch b.Type {
+					case ai.BlockThinking:
+						if t := strings.TrimSpace(b.Text); t != "" {
+							return treeRowInfo{kind: "ai", preview: "[thinking] " + clipOneLine(t, 80), fullText: t, meta: joinMeta(timeStr, "thinking")}
+						}
+					case ai.BlockReasoning:
+						if b.Reasoning != nil && strings.TrimSpace(b.Reasoning.Summary) != "" {
+							t := strings.TrimSpace(b.Reasoning.Summary)
+							return treeRowInfo{kind: "ai", preview: "[thinking] " + clipOneLine(t, 80), fullText: t, meta: joinMeta(timeStr, "reasoning")}
+						}
+					}
+				}
 			}
-			return "ai", txt, raw
+			callMeta := ""
+			if len(tcs) > 0 {
+				callMeta = fmt.Sprintf("+%d tool call", len(tcs))
+				if len(tcs) > 1 {
+					callMeta += "s"
+				}
+			}
+			return treeRowInfo{kind: "ai", preview: txt, fullText: raw, meta: joinMeta(timeStr, callMeta)}
 		default:
 			raw := strings.TrimSpace(m.Text())
-			return string(m.Role), clean(raw), raw
+			return treeRowInfo{kind: string(m.Role), preview: clean(raw), fullText: raw, meta: timeStr}
 		}
 	case *session.ContextCompactPayload:
 		raw := strings.TrimSpace(p.Summary.Text())
 		if raw == "" {
 			raw = fmt.Sprintf("context compacted through #%d", p.Through)
 		}
-		return "compact", clean(raw), raw
+		return treeRowInfo{kind: "compact", preview: clean(raw), fullText: raw, meta: joinMeta(timeStr, fmt.Sprintf("through #%d", p.Through))}
 	case *session.BranchSummarizePayload:
 		fromTag := fmt.Sprintf("from #%d", p.From)
 		if lbl := findBranchLabel(tree, p.From, effectiveLabels); lbl != "" {
@@ -574,9 +789,9 @@ func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[u
 		}
 		summary := clean(p.Summary.Text())
 		if summary == "" {
-			return "branch", fromTag, fromTag
+			return treeRowInfo{kind: "branch", preview: fromTag, fullText: fromTag, meta: joinMeta(timeStr, fromTag)}
 		}
-		return "branch", fromTag + ": " + summary, fromTag + "\n" + strings.TrimSpace(p.Summary.Text())
+		return treeRowInfo{kind: "branch", preview: fromTag + ": " + summary, fullText: fromTag + "\n" + strings.TrimSpace(p.Summary.Text()), meta: joinMeta(timeStr, fromTag)}
 	case *session.ContextEditPayload:
 		action := "replaced"
 		if p.Content.Value == nil {
@@ -586,9 +801,9 @@ func describeTreeEvent(tree session.Tree, e session.Event, effectiveLabels map[u
 		if p.Reason != "" {
 			preview += " (" + p.Reason + ")"
 		}
-		return "edit", preview, preview
+		return treeRowInfo{kind: "edit", preview: preview, fullText: preview, meta: timeStr}
 	default:
-		return string(e.Type), "", ""
+		return treeRowInfo{kind: string(e.Type), meta: timeStr}
 	}
 }
 
@@ -641,6 +856,8 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 		Body:  strings.Join(metaLines, "\n"),
 	}}
 
+	toolCalls := indexTreeTools(tree.Root())
+
 	prettyJSON := func(raw string) string {
 		var buf bytes.Buffer
 		if json.Indent(&buf, []byte(raw), "", "  ") == nil {
@@ -690,16 +907,28 @@ func formatTreeNodeDetail(tree session.Tree, n *session.Node, isHead, onActive b
 				}
 			case ai.BlockToolCall:
 				if b.ToolCall != nil {
+					info := summarizeTreeTool(*b.ToolCall)
+					label := formatTreeTool(info, false)
+					if b.ToolCall.Name == tool.ToolToolCall && info.Name != tool.ToolToolCall {
+						label = tool.ToolToolCall + " → " + label
+					}
 					sections = append(sections, overlay.TreeDetailSection{
 						Kind:  overlay.TreeDetailToolCall,
-						Title: fmt.Sprintf("tool_call · %s (%s)", b.ToolCall.Name, b.ToolCall.ID),
+						Title: fmt.Sprintf("tool_call · %s (%s)", label, b.ToolCall.ID),
 						Body:  prettyJSON(b.ToolCall.Input),
 					})
 				}
 			case ai.BlockToolResult:
 				if b.ToolResult != nil {
 					kind := overlay.TreeDetailToolResult
+					info := toolCalls[b.ToolResult.ToolCallID]
+					if info.Name == "" && b.ToolResult.ToolName != "" {
+						info.Name = chat.ToolDisplayName(b.ToolResult.ToolName)
+					}
 					title := fmt.Sprintf("tool_result · %s", b.ToolResult.ToolCallID)
+					if info.Name != "" {
+						title = fmt.Sprintf("tool_result · %s (%s)", formatTreeTool(info, false), b.ToolResult.ToolCallID)
+					}
 					if b.ToolResult.IsError {
 						kind = overlay.TreeDetailToolError
 						title += " [ERROR]"

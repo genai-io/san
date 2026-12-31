@@ -691,6 +691,7 @@ func (h *Host) ensureRuntime() error {
 	h.rebuildAutopilotJudge()
 	params := h.buildRuntimeParams()
 	h.agentDisabledToolsSig = h.disabledToolsSignature()
+	h.agentDisableImages = !h.imagesAllowed()
 	h.agentAutoMemory = h.currentAutoMemoryConfig()
 	h.agentSubagentAutoSelect = h.subagentAutoSelectActive()
 	h.agentReloadPending = false

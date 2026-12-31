@@ -354,7 +354,8 @@ func (s *acpSession) mcpDirectTools() []core.Tool {
 	if servers == nil {
 		return nil
 	}
-	return mcp.DirectTools(servers, mode, overrides, disabled)
+	direct := mcp.DirectTools(servers, mode, overrides, disabled)
+	return runtime.StripToolImages(direct, s.runtimeBuildParams.DisableImages, s.runtimeBuildParams.Provider, s.runtimeBuildParams.ModelID)
 }
 
 func (s *acpSession) mcpDeferredTools() []core.Tool {

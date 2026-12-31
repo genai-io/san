@@ -18,6 +18,7 @@ import (
 	"github.com/genai-io/san/internal/cron"
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/secret"
+	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/persona"
 	"github.com/genai-io/san/internal/plugin"
@@ -750,6 +751,18 @@ func (h *Host) openToolsPanel() {
 				panel.Reload(build())
 				flashStatus(entry.Name+" → off", false)
 				return
+			}
+
+			if entry.ID == tool.ToolGenerateImage && nextState != overlay.ToolStateOff {
+				var snap *setting.Data
+				if h.settings != nil {
+					snap = h.settings.Snapshot()
+				}
+				if !llm.HasImageGenerator(h.store, snap) {
+					panel.Reload(build())
+					flashStatus("GenerateImage unavailable: configure an image model or provider API key in /models", true)
+					return
+				}
 			}
 
 			saveDisabledTool(entry.ID, false)

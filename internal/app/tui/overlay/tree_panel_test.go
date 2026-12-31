@@ -266,3 +266,45 @@ func TestTreePanelNavigationFilterAndActions(t *testing.T) {
 		t.Fatal("Esc did not invoke OnCancel")
 	}
 }
+
+func TestTreePanelVisualLayout(t *testing.T) {
+	items := []TreeNodeItem{
+		{Seq: 1, Kind: "root", Preview: "main", Time: "10:40", OnActiveBranch: true},
+		{Seq: 2, Kind: "user", Preview: "investigate Read image policy", Time: "10:41", OnActiveBranch: true},
+		{Seq: 5, Prefix: "├─ ", Kind: "ai", Preview: "Read internal/tool/fs/read.go, Edit a.go (+1)", FullText: "Read internal/tool/fs/read.go\nEdit a.go\nBash go test ./...", Meta: "10:41 · 3 tool calls", Time: "10:41", OnActiveBranch: true, IsToolCall: true},
+		{Seq: 6, Prefix: "├─ ", Kind: "tool", Preview: "Read very/long/nested/directory/structure/path/to/internal/tool/fs/read.go [err]", Meta: "10:41 · 1 result (1 error)", Time: "10:41", OnActiveBranch: true, HasError: true},
+		{Seq: 12, Prefix: "└─ ", Kind: "ai", Label: "very-long-checkpoint-bookmark-label-that-must-truncate", Preview: "fixed image gating and /tree", Meta: "10:42", Time: "10:42", OnActiveBranch: true, IsHead: true},
+	}
+
+	panel := NewTreePanel(TreePanelOptions{
+		BranchCount: 2,
+		BuildRows:   func(TreeFilterMode) []TreeNodeItem { return items },
+	})
+	panel.SetFocused(true)
+
+	ctx := tui.RenderContext{Viewport: tui.Size{Width: 100, Height: 28}}
+	rendered := ansi.Strip(strings.Join(panel.Render(ctx, 84), "\n"))
+	for _, want := range []string{
+		"5 nodes",
+		"⚑ 1",
+		"❯ user",
+		"⚙ ai",
+		"✕ tool",
+		"✦ ai",
+		"◆ HEAD",
+		"[err]",
+		"▎ #12 · ai · ⚑",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered tree missing %q:\n%s", want, rendered)
+		}
+	}
+
+	// Search must match collapsed 3rd+ tools via FullText.
+	for _, r := range "go test" {
+		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	if len(panel.filtered) != 1 || panel.filtered[0].Seq != 5 {
+		t.Fatalf("expected search for collapsed batch tool to match #5, got %+v", panel.filtered)
+	}
+}

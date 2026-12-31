@@ -14,6 +14,7 @@ in the nearest `AGENTS.md` and private notes in `AGENTS.local.md` (git-ignored).
 
 - Read the [dependency rules](docs/operations/dependency-rules.md) and
   [design principles](docs/concepts/principles.md) before editing internal packages.
+- Follow [Effective Go](https://go.dev/doc/effective_go#names) and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments): keep names short, consistent, and free of package stutter.
 - Keep San-specific policy and UI here; put reusable agent primitives in
   [sdk-go](https://github.com/genai-io/sdk-go). Do not duplicate SDK behavior.
 - Update relevant docs alongside architecture or workflow changes. Keep docs and

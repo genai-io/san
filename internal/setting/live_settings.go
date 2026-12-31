@@ -95,6 +95,25 @@ func (s *Settings) AllowBypass() bool {
 	return s.data == nil || s.data.AllowBypass == nil || *s.data.AllowBypass
 }
 
+// AllowImageInput reports whether image input (Read image files, attachments,
+// and MCP image passthrough) is allowed. Opt-out: enabled unless
+// "allowImageInput": false is set or SAN_DISABLE_IMAGE_INPUT=1/true.
+func (s *Settings) AllowImageInput() bool {
+	if ImageInputDisabledByEnv() {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data == nil || s.data.AllowImageInput == nil || *s.data.AllowImageInput
+}
+
+// ImageInputDisabledByEnv reports whether SAN_DISABLE_IMAGE_INPUT disables
+// image input.
+func ImageInputDisabledByEnv() bool {
+	v := Getenv("DISABLE_IMAGE_INPUT")
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
 func (s *Settings) IsGitRepo(cwd string) bool {
 	return IsGitRepo(cwd)
 }

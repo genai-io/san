@@ -205,6 +205,7 @@ type Host struct {
 	promptSuggestCancel     context.CancelFunc
 	stopHookSeq             uint64
 	agentDisabledToolsSig   string
+	agentDisableImages      bool
 	agentAutoMemory         runtime.AutoMemoryConfig
 	agentSubagentAutoSelect bool
 	agentReloadPending      bool

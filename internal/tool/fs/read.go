@@ -34,6 +34,29 @@ const (
 	lineTruncationMarker = "… [line truncated]"
 )
 
+// ImageMode controls whether Read may load image files as visual attachments.
+type ImageMode int
+
+const (
+	ImagesAllowed ImageMode = iota
+	ImagesBlockedByPolicy
+	ImagesUnsupported
+)
+
+type imageModeKey struct{}
+
+// WithImageMode attaches the active image-input mode to ctx.
+func WithImageMode(ctx context.Context, mode ImageMode) context.Context {
+	return context.WithValue(ctx, imageModeKey{}, mode)
+}
+
+func imageModeFromContext(ctx context.Context) ImageMode {
+	if mode, ok := ctx.Value(imageModeKey{}).(ImageMode); ok {
+		return mode
+	}
+	return ImagesAllowed
+}
+
 // ReadTool reads file contents
 type ReadTool struct{}
 
@@ -69,7 +92,14 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any, cwd strin
 	}
 
 	if isImagePath(filePath) {
-		return t.readImage(ctx, filePath, info)
+		switch imageModeFromContext(ctx) {
+		case ImagesBlockedByPolicy:
+			return toolresult.NewErrorResult(fmt.Sprintf("image reading is disabled by policy: %s", filePath))
+		case ImagesUnsupported:
+			return toolresult.NewErrorResult(fmt.Sprintf("cannot read image %s: the current model does not support image input", filePath))
+		default:
+			return t.readImage(ctx, filePath, info)
+		}
 	}
 
 	file, err := os.Open(filePath)
