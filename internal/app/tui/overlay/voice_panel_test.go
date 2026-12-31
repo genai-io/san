@@ -56,14 +56,14 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 	initial := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
 	for _, want := range []string{
 		"Input & Output",
-		"[ ] Voice input",
+		"○  Voice input",
 		"qwen3-omni-flash · ffmpeg",
-		"[ ] Voice output",
+		"○  Voice output",
 		"OS voice · say",
 		"Input Device",
-		"(●) System default",
-		"( ) MacBook Pro麦克风",
-		"( ) AirPods Pro",
+		"●  System default",
+		"○  MacBook Pro麦克风",
+		"○  AirPods Pro",
 	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("expected %q in flat Voice card, got:\n%s", want, initial)
@@ -79,8 +79,8 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		t.Fatal("Space on row 0 should enable Voice input")
 	}
 	afterOn := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
-	if !strings.Contains(afterOn, "◉ Voice") || !strings.Contains(afterOn, "[✓] Voice input") {
-		t.Fatalf("expected active glyph and checked Voice input, got:\n%s", afterOn)
+	if !strings.Contains(afterOn, "◉ Voice") || !strings.Contains(afterOn, "●  Voice input") {
+		t.Fatalf("expected active glyph and active Voice input dot, got:\n%s", afterOn)
 	}
 
 	// Row 1 toggles Voice output.
@@ -302,18 +302,34 @@ func TestVoicePanelFixedHeightNoJumpAndIndentedStatus(t *testing.T) {
 		t.Fatalf("row 0 shifted vertically after toggle: before=%d after=%d", row0Before, row0After)
 	}
 
-	// Status line must share the 2-space inner indent with sections above (border + padX(2) + 2 = 4 spaces after │).
+	// Status line must share the 2-space inner indent with sections above without extra checkmarks.
 	foundIndentedStatus := false
 	for _, line := range toggledFrame {
 		plain := ansi.Strip(line)
-		if strings.Contains(plain, "✓ Voice mode on") {
-			if !strings.HasPrefix(plain, "│    ✓ ") {
-				t.Fatalf("expected status line indented to align with sections, got %q", plain)
+		if strings.Contains(plain, "Voice mode on") {
+			if !strings.HasPrefix(plain, "│    Voice mode on") {
+				t.Fatalf("expected plain indented status line, got %q", plain)
 			}
 			foundIndentedStatus = true
 		}
 	}
 	if !foundIndentedStatus {
 		t.Fatalf("expected indented status message in rendered card:\n%s", ansi.Strip(strings.Join(toggledFrame, "\n")))
+	}
+
+	// Auto-clear via StatusGen removes the transient status without shifting height.
+	p.SetStatus("Voice replies on", false)
+	gen := p.StatusGen()
+	p.ClearStatusIfGen(gen - 1)
+	if p.State().Status != "Voice replies on" {
+		t.Fatalf("stale generation cleared newer status: %q", p.State().Status)
+	}
+	p.ClearStatusIfGen(gen)
+	if p.State().Status != "" {
+		t.Fatalf("matching generation should clear status, got %q", p.State().Status)
+	}
+	clearedFrame := p.Render(ctx, 82)
+	if len(clearedFrame) != len(loadingFrame) {
+		t.Fatalf("card height shifted after status auto-cleared: before=%d after=%d", len(loadingFrame), len(clearedFrame))
 	}
 }

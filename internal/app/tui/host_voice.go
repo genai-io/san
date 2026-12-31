@@ -334,13 +334,27 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 }
 
 func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel) overlay.VoicePanelCallbacks {
+	var statusTimer *time.Timer
+	stopTimer := func() {
+		if statusTimer != nil {
+			statusTimer.Stop()
+			statusTimer = nil
+		}
+	}
+	flash := func(msg string, isErr bool) {
+		if panelRef != nil && *panelRef != nil {
+			h.flashPanelStatus(*panelRef, &statusTimer, msg, isErr)
+		}
+	}
 	return overlay.VoicePanelCallbacks{
 		OnToggleVoice: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceEnabled(enable, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnToggleSpeak: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceSpeak(enable, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnLoadDevices: func() overlay.VoiceState {
@@ -357,13 +371,18 @@ func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel) overlay.VoiceP
 		},
 		OnSelectDevice: func(deviceID string) overlay.VoiceState {
 			msg, isErr := h.applyVoiceInputDevice(deviceID, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnOpenModels: func() {
+			stopTimer()
 			h.dismissOverlay()
 			h.openModelPickerAuto()
 		},
-		OnClose: h.dismissOverlay,
+		OnClose: func() {
+			stopTimer()
+			h.dismissOverlay()
+		},
 	}
 }
 

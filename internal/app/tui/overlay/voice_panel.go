@@ -55,6 +55,7 @@ type VoicePanel struct {
 	lastViewportH   int
 	autoFocusDevice bool
 	focused         bool
+	statusGen       uint64
 	rowY            map[int]int
 }
 
@@ -103,6 +104,25 @@ func (p *VoicePanel) SetState(state VoiceState) {
 func (p *VoicePanel) State() VoiceState { return p.state }
 func (p *VoicePanel) Focused() bool     { return p.focused }
 func (p *VoicePanel) SetFocused(f bool) { p.focused = f; p.Changed() }
+
+func (p *VoicePanel) SetStatus(text string, isErr bool) {
+	p.statusGen++
+	p.state.Status = text
+	p.state.StatusErr = isErr
+	p.Changed()
+}
+
+func (p *VoicePanel) StatusGen() uint64 { return p.statusGen }
+
+func (p *VoicePanel) ClearStatusIfGen(gen uint64) {
+	if p.statusGen != gen || (p.state.Status == "" && !p.state.StatusErr) {
+		return
+	}
+	p.statusGen++
+	p.state.Status = ""
+	p.state.StatusErr = false
+	p.Changed()
+}
 
 func (p *VoicePanel) deviceOptions() []VoiceDeviceOption {
 	opts := make([]VoiceDeviceOption, 0, len(p.state.Devices)+2)
@@ -363,12 +383,10 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 		if p.state.Status != "" && p.state.Status != p.state.Issue {
 			clr := th.Success
-			prefix := "✓ "
 			if p.state.StatusErr {
 				clr = th.Error
-				prefix = "✗ "
 			}
-			for _, wl := range wrapStyled(prefix+p.state.Status, footerW, func(line string) string {
+			for _, wl := range wrapStyled(p.state.Status, footerW, func(line string) string {
 				return th.Fg(clr, line)
 			}) {
 				footer = append(footer, "  "+wl)
@@ -418,11 +436,11 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render("Input & Output"), innerW, "…"))
 		for i, r := range toggles {
 			isSel := i == p.selected
-			box := "[ ]"
-			boxStyle := th.Style().Fg(th.Dim)
+			dot := "○"
+			dotStyle := th.Style().Fg(th.Dim)
 			if r.on {
-				box = "[✓]"
-				boxStyle = th.Style().Fg(th.Focus).Bold()
+				dot = "●"
+				dotStyle = th.Style().Fg(th.Focus).Bold()
 			}
 			statusStyle := th.Style().Fg(th.Dim)
 			if r.warn {
@@ -437,14 +455,14 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 				body = append(body, renderSurfaceRow(th, innerW,
 					surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
 					surfaceSpan{text: " ", style: th.Style()},
-					surfaceSpan{text: box, style: boxStyle},
-					surfaceSpan{text: " ", style: th.Style()},
+					surfaceSpan{text: dot, style: dotStyle},
+					surfaceSpan{text: "  ", style: th.Style()},
 					surfaceSpan{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
 					surfaceSpan{text: pad, style: th.Style()},
 					surfaceSpan{text: r.status, style: statusStyle},
 				))
 			} else {
-				left := "  " + boxStyle.Render(box) + " " + th.Fg(th.Text, labelText) + pad
+				left := "  " + dotStyle.Render(dot) + "  " + th.Fg(th.Text, labelText) + pad
 				line := left
 				if budget := innerW - ansi.Width(left); budget > 0 {
 					line += statusStyle.Render(ansi.Truncate(r.status, budget, "…"))
@@ -469,11 +487,11 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 				rowIdx := voiceToggleCount + i
 				isSel := rowIdx == p.selected
 				isActive := opt.ID == p.state.InputDevice
-				radio := "( )"
-				radioStyle := th.Style().Fg(th.Dim)
+				dot := "○"
+				dotStyle := th.Style().Fg(th.Dim)
 				if isActive {
-					radio = "(●)"
-					radioStyle = th.Style().Fg(th.Focus).Bold()
+					dot = "●"
+					dotStyle = th.Style().Fg(th.Focus).Bold()
 				}
 				meta := opt.ID
 				if opt.ID == "" {
@@ -484,7 +502,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 				}
 				maxLabelW := max(1, labelCol-2)
 				if meta == "" {
-					maxLabelW = max(maxLabelW, innerW-6)
+					maxLabelW = max(maxLabelW, innerW-5)
 				}
 				labelText := ansi.Truncate(opt.Label, maxLabelW, "…")
 				pad := strings.Repeat(" ", max(2, labelCol-ansi.Width(labelText)))
@@ -493,8 +511,8 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 					spans := []surfaceSpan{
 						{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
 						{text: " ", style: th.Style()},
-						{text: radio, style: radioStyle},
-						{text: " ", style: th.Style()},
+						{text: dot, style: dotStyle},
+						{text: "  ", style: th.Style()},
 						{text: labelText, style: th.Style().Fg(th.TextBright).Bold()},
 					}
 					if meta != "" {
@@ -505,7 +523,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 					}
 					body = append(body, renderSurfaceRow(th, innerW, spans...))
 				} else {
-					left := "  " + radioStyle.Render(radio) + " " + th.Fg(th.Text, labelText)
+					left := "  " + dotStyle.Render(dot) + "  " + th.Fg(th.Text, labelText)
 					line := left
 					if meta != "" {
 						line += pad
