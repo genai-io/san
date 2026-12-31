@@ -128,3 +128,15 @@ Auto routing to escalate—preferring a higher thinking effort on the **same
 model** first so System 2's warm Prompt Cache stays intact. Clean completed turns
 clear those signals, and `/models → Auto` surfaces compact session routing stats
 (`fast` / `sticky` / `escalated`).
+
+### 6. Proactive Spoken Briefs (`/voice speak on`)
+When OS speech output is opted in (`/voice speak on`, silent by default with
+zero extra LLM calls), System 1 narrates a single-sentence spoken brief on:
+- Long turns (`>= 15s`) that finish cleanly with no follow-up queued,
+- Failed turns (errors / `StopError`), and
+- Docked approval, question, or secret prompts (via `PromptSummary()`, never
+  exposing secret input).
+
+If no Fast model is active or the brief call times out, San falls back to a
+deterministic one-sentence summary. Any keypress or voice recording triggers
+instant barge-in, canceling both pending brief requests and active TTS playback.

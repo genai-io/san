@@ -124,7 +124,7 @@
 
   `输入 -> 交互界面或单次运行 -> 打印模式写到标准输出`
 
-- [语音模式（Voice mode）](guides/slash-commands.md) —— 按需开启的 **轻按半双工（Tap-to-Talk / half-duplex）** `/voice` 单页卡片（`Input & Output` + 异步 `Input Device` 选麦），直接基于原生音频模型（`models.fast`：Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）走单跳直出，省去传统多段级联管线（cascade）。开启后状态栏常驻 `◉ voice` 徽章，空输入框内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（空输入）或 `Ctrl+Y`（保留草稿）以 16kHz WAV 录音并显示实时呼吸波形与 `Opening mic…` 开麦提示，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消），单跳完成多模态转写与路由；默认安静文字回复，可按需开启 OS 语音朗读（`Voice output` / `/voice speak on`）。
+- [语音模式（Voice mode）](guides/slash-commands.md) —— 按需开启的 **轻按半双工（Tap-to-Talk / half-duplex）** `/voice` 单页卡片（`Input & Output` + 异步 `Input Device` 选麦），直接基于原生音频模型（`models.fast`：Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）走单跳直出，省去传统多段级联管线（cascade）。开启后状态栏常驻 `◉ voice` 徽章，空输入框内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（空输入）或 `Ctrl+Y`（保留草稿）以 16kHz WAV 录音并显示实时呼吸波形与 `Opening mic…` 开麦提示，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消），单跳完成多模态转写与路由；默认安静文字回复，开启 OS 语音朗读（`Voice output` / `/voice speak on`）后还会在长任务完成（`>= 15s`）、报错或出现审批/提问弹框时由 System 1 主动播报一句话简报，任意按键即刻打断（barge-in）。
 
   `/voice on -> Space / Ctrl+Y 录音 -> 单跳多模态音频 -> 快答或 Reasoning 轮次`
 

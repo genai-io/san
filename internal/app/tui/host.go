@@ -17,6 +17,7 @@ import (
 	"github.com/genai-io/san/internal/app/ext"
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/cron"
@@ -724,6 +725,8 @@ func (h *Host) Close() error {
 }
 
 func (h *Host) handleGlobalKey(e term.KeyEvent) bool {
+	// Any keypress immediately stops TTS playback and cancels pending spoken briefs.
+	h.bargeInVoiceSpeech()
 	// If transcript text is currently selected (e.g. mouse drag in fullscreen mode
 	// on Windows/Linux/macOS), Ctrl+C copies the selection instead of clearing the
 	// composer draft, interrupting a turn, cancelling a docked prompt, or exiting.
@@ -1696,14 +1699,23 @@ func (h *Host) showDockedPrompt(comp tui.Component) {
 		env.SetDockedModalActive(true)
 	}
 	h.syncDeskState()
-	h.engine.SetFocus(h.view.Prompt)
-	h.engine.RequestRender()
+	if h.engine != nil {
+		h.engine.SetFocus(h.view.Prompt)
+		h.engine.RequestRender()
+	}
+	if sp, ok := comp.(interface{ PromptSummary() string }); ok {
+		h.maybeSpeakProactiveBrief(auto.BriefRequest{
+			Kind:          auto.BriefPrompt,
+			PromptSummary: sp.PromptSummary(),
+		})
+	}
 }
 
 func (h *Host) clearDockedPrompt() {
 	if !h.promptActive() {
 		return
 	}
+	h.bargeInVoiceSpeech()
 	h.view.Prompt.Clear()
 	h.syncDeskState()
 	if len(h.pendingPrompts) > 0 {
@@ -1718,8 +1730,10 @@ func (h *Host) clearDockedPrompt() {
 	for _, env := range h.allEnvelopes {
 		env.SetDockedModalActive(false)
 	}
-	h.engine.SetFocus(h.view.Composer)
-	h.engine.RequestRender()
+	if h.engine != nil {
+		h.engine.SetFocus(h.view.Composer)
+		h.engine.RequestRender()
+	}
 }
 
 func (h *Host) dismissDockedPromptIf(comp tui.Component) {
