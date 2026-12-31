@@ -16,41 +16,54 @@ The same front-end also drives single-hop multimodal `/voice` input.
 
 ## Context Flow
 
-```mermaid
-flowchart TD
-    IN["User Input (Voice WAV or Text)"] --> MODE{"Main Agent State?"}
+```text
+1. IDLE (System 2 is waiting)
+──────────────────────────────────────────────────────────────────────────────
+  User Input
+   ├─ Text matches coding/file/image (0ms gate) ──────────────────────┐
+   │                                                                  │
+   └─ Voice (WAV) or general text                                     │
+        │                                                             │
+        ▼                                                             │
+  ┌──────────────────────────────────────────────────────────┐        │
+  │ System 1 · Fast Model (stateless, no tools)              │        │
+  │ Input: WAV/Text + Snapshot (model IDs, files, todos, 3t) │        │
+  └──────────────────────────┬───────────────────────────────┘        │
+                             │                                        │
+            ┌────────────────┴────────────────┐                       │
+            ▼                                 ▼                       │
+   REPLY / CLARIFY                      DELEGATE #k                   │
+    • Stream reply (+ OS TTS)            • Discard S1 draft           │
+    • S2 messages[] UNTOUCHED            • Keep Transcript + S2 model │
+      (Prompt Cache stays warm)               │                       │
+    • Buffer in autoFast.exchanges            ▼                       ▼
+      (max 2 recent turns) ──────► ┌────────────────────────────────────────┐
+        (drained as tail reminder) │ System 2 · Reasoning Model             │
+                                   │ messages[]:                            │
+                                   │   [ Warm Prefix ... (unchanged) ]      │
+                                   │ + [ User: <Transcript / Text>   ]      │
+                                   │ + [ <system-reminder> (if any)  ]      │
+                                   └────────────────────────────────────────┘
 
-    MODE -- "IDLE + coding/file/image text (0ms gate)" --> ATTACH
-    MODE -- "IDLE (Voice single-hop or general text)" --> S1_IDLE
-    MODE -- "BUSY (System 2 running)" --> S1_BUSY
 
-    subgraph S1 ["System 1 · Fast Model (Stateless Sidecar, No Tools)"]
-        S1_IDLE["Idle Triage: Input + Snapshot + S2 Pool"]
-        S1_BUSY["Busy Triage: Input + Live BUSY Snapshot"]
-        S1_IDLE --> IDLE_DEC{"Action"}
-        S1_BUSY --> BUSY_DEC{"Action"}
-    end
-
-    IDLE_DEC -- "REPLY / CLARIFY" --> FAST_REPLY["Direct reply + optional OS TTS (S2 messages[] untouched)"]
-    BUSY_DEC -- "REPLY (non-interrupting)" --> FAST_REPLY
-    FAST_REPLY --> EXCH["Buffer in autoFast.exchanges (keep last 2)"]
-
-    IDLE_DEC -- "DELEGATE #k" --> DELEG["Discard S1 draft; hand off Transcript + chosen S2 model"]
-    DELEG --> ATTACH["Drain autoFast.exchanges into tail system-reminder (if any)"]
-    EXCH -. "Synced on next S2 turn" .-> ATTACH
-
-    BUSY_DEC -- "STEER" --> Q_TAIL["Enqueue pendingQueue tail (inject after current tool step)"]
-    BUSY_DEC -- "INTERRUPT" --> Q_HEAD["Cancel running turn; push pendingQueue front & restart"]
-    Q_HEAD --> ATTACH
-
-    subgraph S2 ["System 2 · Reasoning Model (Stateful Main Context)"]
-        S2_CTX["Append to messages[] tail: Warm Prefix (unchanged) + User Msg + optional system-reminder"]
-        S2_LOOP["Full coding loop with tools & preserved Prompt Cache"]
-        S2_CTX --> S2_LOOP
-    end
-
-    ATTACH --> S2_CTX
-    Q_TAIL --> S2_CTX
+2. BUSY (System 2 is running tools / streaming)
+──────────────────────────────────────────────────────────────────────────────
+  User Input (Voice WAV or Text)
+        │
+        ▼
+  ┌──────────────────────────────────────────────────────────┐
+  │ System 1 · Fast Model (stateless, no tools)              │
+  │ Input: WAV/Text + Live Snapshot (BUSY phase/tool, todos) │
+  └──────────────┬─────────────────┬────────────────┬────────┘
+                 │                 │                │
+                 ▼                 ▼                ▼
+              REPLY             STEER           INTERRUPT
+         • Side answer      • Do NOT cancel    • Cancel active turn
+         • S2 keeps going   • Enqueue tail of  • Push front of
+         • Buffer in          pendingQueue       pendingQueue
+           exchanges        • Inject as next   • Restart S2 now
+           (sync next turn)   User msg after     with User msg +
+                              current tool       tail reminder
 ```
 
 ## Key Engineering Tradeoffs
