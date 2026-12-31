@@ -55,6 +55,7 @@ type autoVoiceState struct {
 	meterTick    uint64
 	heardSpeech  bool
 	hasLevel     bool
+	micReady     bool
 	fillComposer bool
 	waitLabel    string
 	tickerStop   chan struct{}
@@ -223,7 +224,7 @@ func (h *Host) voiceCapabilityHint() string {
 	if _, ok := h.resolveFastTarget(); !ok {
 		return "Voice requires an audio-capable Fast model (System 1). Configure one in /models → Auto."
 	}
-	return "Current Fast model (System 1) is text-only. Pick an audio-capable Gemini model in /models → Auto to enable voice."
+	return "Current Fast model (System 1) is text-only. Pick an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto to enable voice."
 }
 
 func (h *Host) loadVoiceDevicesAsync(panel *overlay.VoicePanel) {
@@ -245,6 +246,11 @@ func (h *Host) loadVoiceDevicesAsync(panel *overlay.VoicePanel) {
 		return
 	}
 	h.autoVoice.devicesLoading = true
+	if panel != nil && h.activeOverlayComp == panel {
+		prev := panel.State()
+		panel.SetState(h.buildVoicePanelState(prev.Status, prev.StatusErr))
+		h.redraw()
+	}
 	owner := h.session
 	go func() {
 		devices, err := lister.ListInputDevices(ctx)
@@ -273,7 +279,8 @@ func (h *Host) applyLoadedVoiceDevices(seq uint64, devices []voice.InputDevice, 
 		h.autoVoice.deviceListErr = ""
 	}
 	if panel != nil && h.activeOverlayComp == panel {
-		panel.SetState(h.buildVoicePanelState("", false))
+		prev := panel.State()
+		panel.SetState(h.buildVoicePanelState(prev.Status, prev.StatusErr))
 		h.redraw()
 	}
 }
@@ -292,8 +299,12 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 		issue = missingRecorderHint()
 	}
 	spAvail := false
+	spBackend := ""
 	if sp := h.voiceSpeakerInstance(); sp != nil {
 		spAvail = sp.Available()
+		if named, ok := sp.(interface{ BackendName() string }); ok {
+			spBackend = named.BackendName()
+		}
 	}
 	devID := h.voiceInputDevice()
 	var opts []overlay.VoiceDeviceOption
@@ -309,6 +320,7 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 		RecorderBackend:  rec.BackendName(),
 		RecorderAvail:    recAvail,
 		SpeakerAvail:     spAvail,
+		SpeakerBackend:   spBackend,
 		InputDevice:      devID,
 		InputDeviceLabel: h.voiceInputDeviceLabel(devID),
 		InputDeviceEnv:   h.voiceInputDeviceEnv(),
@@ -322,14 +334,28 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 	}
 }
 
-func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnnotation bool) overlay.VoicePanelCallbacks {
+func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel) overlay.VoicePanelCallbacks {
+	var statusTimer *time.Timer
+	stopTimer := func() {
+		if statusTimer != nil {
+			statusTimer.Stop()
+			statusTimer = nil
+		}
+	}
+	flash := func(msg string, isErr bool) {
+		if panelRef != nil && *panelRef != nil {
+			h.flashPanelStatus(*panelRef, &statusTimer, msg, isErr)
+		}
+	}
 	return overlay.VoicePanelCallbacks{
 		OnToggleVoice: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceEnabled(enable, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnToggleSpeak: func(enable bool) overlay.VoiceState {
 			msg, isErr := h.applyVoiceSpeak(enable, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnLoadDevices: func() overlay.VoiceState {
@@ -338,30 +364,40 @@ func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel, emitDeviceAnno
 				p = *panelRef
 			}
 			h.loadVoiceDevicesAsync(p)
+			if p != nil {
+				prev := p.State()
+				return h.buildVoicePanelState(prev.Status, prev.StatusErr)
+			}
 			return h.buildVoicePanelState("", false)
 		},
 		OnSelectDevice: func(deviceID string) overlay.VoiceState {
-			msg, isErr := h.applyVoiceInputDevice(deviceID, emitDeviceAnnotation)
+			msg, isErr := h.applyVoiceInputDevice(deviceID, false)
+			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
 		},
 		OnOpenModels: func() {
+			stopTimer()
 			h.dismissOverlay()
 			h.openModelPickerAuto()
 		},
-		OnClose: h.dismissOverlay,
+		OnClose: func() {
+			stopTimer()
+			h.dismissOverlay()
+		},
 	}
 }
 
 func (h *Host) openVoicePanel() {
 	var panel *overlay.VoicePanel
-	panel = overlay.NewVoicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, false))
-	h.showCardOverlay(panel, 72, 74)
+	panel = overlay.NewVoicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel))
+	h.showCardOverlay(panel, 80, 84)
+	h.loadVoiceDevicesAsync(panel)
 }
 
 func (h *Host) openVoiceDevicePicker() {
 	var panel *overlay.VoicePanel
-	panel = overlay.NewVoiceDevicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel, true))
-	h.showCardOverlay(panel, 72, 74)
+	panel = overlay.NewVoiceDevicePanel(h.buildVoicePanelState("", false), h.voicePanelCallbacks(&panel))
+	h.showCardOverlay(panel, 80, 84)
 	h.loadVoiceDevicesAsync(panel)
 }
 
@@ -802,6 +838,7 @@ func (h *Host) resetVoiceMeter() {
 	h.autoVoice.meterTick = 0
 	h.autoVoice.heardSpeech = false
 	h.autoVoice.hasLevel = false
+	h.autoVoice.micReady = false
 }
 
 func (h *Host) applyVoiceLevel(sample voice.LevelSample) {
@@ -819,6 +856,7 @@ func (h *Host) applyVoiceLevel(sample voice.LevelSample) {
 		}
 		return
 	}
+	h.autoVoice.micReady = true
 	target := sample.Level
 	if math.IsNaN(target) || target < 0 {
 		target = 0
@@ -921,6 +959,8 @@ func (h *Host) syncVoiceComposer() bool {
 			if !h.autoVoice.heardSpeech && elapsed >= voiceSilenceWarnAfter {
 				label = "No mic input"
 				warn = true
+			} else if !h.autoVoice.micReady {
+				label = "Opening mic…"
 			}
 		}
 		if rem := voice.MaxVoiceRecordDuration - elapsed; rem > 0 && rem <= voiceCountdownWindow {
@@ -1142,7 +1182,7 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			text = strings.TrimSpace(text)
 			if text == "" {
 				closeRec()
-				h.showVoiceStatus("No speech detected")
+				h.showVoiceStatus("No speech detected — wait for mic wave before speaking")
 				return
 			}
 			if fill {

@@ -172,16 +172,32 @@ func ParseAudioDecision(raw string, mode streamMode, maxPool int) AudioDecision 
 	}
 
 	first := strings.TrimSpace(lines[idx])
-	lower := strings.ToLower(first)
-	if !strings.HasPrefix(lower, "transcript:") {
+	rawTranscript, hasPrefix := trimTranscriptPrefix(first)
+	if !hasPrefix {
 		return AudioDecision{Parsed: false}
 	}
-	transcript := llm.CleanTranscript(first[len("transcript:"):])
+	nextIdx := idx + 1
+	transcript := llm.CleanTranscript(rawTranscript)
+	if transcript == "" {
+		// Some models place the spoken text on the line immediately after "TRANSCRIPT:".
+		for nextIdx < len(lines) && strings.TrimSpace(lines[nextIdx]) == "" {
+			nextIdx++
+		}
+		if nextIdx < len(lines) {
+			candidate := strings.TrimSpace(lines[nextIdx])
+			if !strings.HasPrefix(candidate, "```") && !looksLikeDirectiveLine(candidate) {
+				if cleaned := llm.CleanTranscript(candidate); cleaned != "" {
+					transcript = cleaned
+					nextIdx++
+				}
+			}
+		}
+	}
 	if transcript == "" {
 		return AudioDecision{Transcript: "", Parsed: true}
 	}
 
-	rest := strings.Join(lines[idx+1:], "\n")
+	rest := strings.Join(lines[nextIdx:], "\n")
 	if fenced {
 		rest = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "```"))
 	}
@@ -193,4 +209,27 @@ func ParseAudioDecision(raw string, mode streamMode, maxPool int) AudioDecision 
 		Decision:   dec,
 		Parsed:     !dec.Fallback,
 	}
+}
+
+func trimTranscriptPrefix(line string) (string, bool) {
+	lower := strings.ToLower(line)
+	if strings.HasPrefix(lower, "transcript:") {
+		return line[len("transcript:"):], true
+	}
+	if strings.HasPrefix(lower, "transcript：") {
+		return line[len("transcript："):], true
+	}
+	return "", false
+}
+
+func looksLikeDirectiveLine(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimRight(fields[0], ":.")) {
+	case "REPLY", "CLARIFY", "DELEGATE", "STEER", "INTERRUPT":
+		return true
+	}
+	return false
 }

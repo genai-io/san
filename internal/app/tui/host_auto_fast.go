@@ -128,6 +128,9 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 		WarmPrefixTokens: h.contextTokens,
 		RecentError:      h.routeState.RecentError,
 	}
+	if fastTarget, ok := h.resolveFastTarget(); ok {
+		snap.FastModel = fastTarget.ModelID
+	}
 	if h.currentModel != nil {
 		snap.ActiveModel = h.currentModel.ModelID
 	}

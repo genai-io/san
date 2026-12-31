@@ -61,6 +61,23 @@ func TestParseAudioDecision(t *testing.T) {
 			t.Fatalf("closing code fence stripped from unfenced REPLY: %+v", got)
 		}
 	})
+
+	t.Run("accepts full-width colon and next-line transcript without misreading directive", func(t *testing.T) {
+		fw := ParseAudioDecision("TRANSCRIPT：你好\nREPLY\n你好！", modeIdle, 2)
+		if !fw.Parsed || fw.Transcript != "你好" || fw.Decision.Action != ActionReply || fw.Decision.Text != "你好！" {
+			t.Fatalf("full-width colon parse failed: %+v", fw)
+		}
+
+		nl := ParseAudioDecision("TRANSCRIPT:\n帮我看下代码\nDELEGATE 1 inspect code", modeIdle, 2)
+		if !nl.Parsed || nl.Transcript != "帮我看下代码" || nl.Decision.Action != ActionDelegate || nl.Decision.Choice != 1 {
+			t.Fatalf("next-line transcript parse failed: %+v", nl)
+		}
+
+		empty := ParseAudioDecision("TRANSCRIPT:\nREPLY\nignored", modeIdle, 2)
+		if !empty.Parsed || empty.Transcript != "" {
+			t.Fatalf("directive line must not be treated as transcript: %+v", empty)
+		}
+	})
 }
 
 func TestBuildAudioPromptsHaveModeSpecificNonConflictingDirectives(t *testing.T) {
@@ -79,6 +96,8 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 		Busy:        true,
 		ActivePhase: "tool",
 		ActiveTool:  "Edit",
+		FastModel:   "qwen3-omni-flash",
+		ActiveModel: "gemini-2.5-pro",
 		RecentFiles: []string{"internal/auto/audio.go", "internal/app/tui/host_voice.go"},
 		Todos: []TodoSummary{
 			{Subject: "Add single-hop voice", Status: "in_progress"},
@@ -87,6 +106,8 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	}
 	out := FormatSnapshot(snap)
 	for _, want := range []string{
+		"Your model (Fast / System 1): qwen3-omni-flash",
+		"Active main model (System 2): gemini-2.5-pro",
 		"Recent files in session: internal/auto/audio.go, internal/app/tui/host_voice.go",
 		"[in_progress] Add single-hop voice",
 		"[pending] Update docs",

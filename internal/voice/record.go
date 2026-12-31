@@ -16,7 +16,21 @@ import (
 	"time"
 )
 
-const recordContextGrace = 5 * time.Second
+const (
+	recordContextGrace = 5 * time.Second
+	stopTailGrace      = 250 * time.Millisecond
+)
+
+func ffmpegAudioArgs(inputFormat, inputDev, outPath string) []string {
+	return []string{
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-fflags", "nobuffer", "-flags", "low_delay",
+		"-probesize", "32", "-analyzeduration", "0",
+		"-f", inputFormat, "-i", inputDev,
+		"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+		"-flush_packets", "1", outPath,
+	}
+}
 
 var dshowAudioDeviceRe = regexp.MustCompile(`"([^"]+)"\s*\(audio\)`)
 
@@ -145,12 +159,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 					return "", "", nil, nil, err
 				}
 			}
-			return "ffmpeg", p, []string{
-				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", "dshow", "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-				"-flush_packets", "1", outPath,
-			}, nil, nil
+			return "ffmpeg", p, ffmpegAudioArgs("dshow", dev, outPath), nil, nil
 		}
 		return "", "", nil, nil, errors.New("no microphone recorder found; install ffmpeg (e.g. `winget install Gyan.FFmpeg`)")
 
@@ -169,12 +178,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				if !r.hasPulseAudio() {
 					format = "alsa"
 				}
-				return "ffmpeg", p, []string{
-					"-hide_banner", "-loglevel", "error", "-y",
-					"-f", format, "-i", "default",
-					"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-					"-flush_packets", "1", outPath,
-				}, nil, nil
+				return "ffmpeg", p, ffmpegAudioArgs(format, "default", outPath), nil, nil
 			}
 			return "", "", nil, nil, errors.New("no microphone recorder found; install sox, alsa-utils (arecord), or ffmpeg")
 		}
@@ -185,12 +189,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 				return "arecord", p, []string{"-D", inputDev, "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav", outPath}, nil, nil
 			}
 			if p, lerr := r.lookPath("ffmpeg"); lerr == nil {
-				return "ffmpeg", p, []string{
-					"-hide_banner", "-loglevel", "error", "-y",
-					"-f", "alsa", "-i", inputDev,
-					"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-					"-flush_packets", "1", outPath,
-				}, nil, nil
+				return "ffmpeg", p, ffmpegAudioArgs("alsa", inputDev, outPath), nil, nil
 			}
 			return "", "", nil, nil, errors.New("selecting an ALSA microphone requires arecord (alsa-utils) or ffmpeg")
 		}
@@ -201,12 +200,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			if !r.hasPulseAudio() && strings.EqualFold(inputDev, "default") {
 				format = "alsa"
 			}
-			return "ffmpeg", p, []string{
-				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", format, "-i", inputDev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-				"-flush_packets", "1", outPath,
-			}, nil, nil
+			return "ffmpeg", p, ffmpegAudioArgs(format, inputDev, outPath), nil, nil
 		}
 		if r.hasPulseAudio() {
 			pulseEnv := []string{"PULSE_SOURCE=" + inputDev}
@@ -230,12 +224,7 @@ func (r *OSRecorder) buildCommand(outPath string) (backend string, bin string, a
 			if dev == "" {
 				dev = ":default"
 			}
-			return "ffmpeg", p, []string{
-				"-hide_banner", "-loglevel", "error", "-y",
-				"-f", "avfoundation", "-i", dev,
-				"-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-				"-flush_packets", "1", outPath,
-			}, nil, nil
+			return "ffmpeg", p, ffmpegAudioArgs("avfoundation", dev, outPath), nil, nil
 		}
 		if inputDev != "" {
 			return "", "", nil, nil, errors.New("selecting a specific microphone on macOS requires ffmpeg (`brew install ffmpeg`); reset via `/voice device reset` to use sox with the system default")
@@ -300,13 +289,14 @@ func (r *OSRecorder) Start(ctx context.Context) (RecordingSession, error) {
 	}
 
 	sess := &osRecordingSession{
-		backend: backend,
-		outPath: outPath,
-		cmd:     cmd,
-		stdin:   pw,
-		stderr:  &stderr,
-		cancel:  cancel,
-		exited:  make(chan struct{}),
+		backend:   backend,
+		outPath:   outPath,
+		cmd:       cmd,
+		stdin:     pw,
+		stderr:    &stderr,
+		cancel:    cancel,
+		exited:    make(chan struct{}),
+		tailGrace: stopTailGrace,
 	}
 	go func() {
 		sess.waitErr = cmd.Wait()
@@ -327,6 +317,7 @@ type osRecordingSession struct {
 	cancel      context.CancelFunc
 	exited      chan struct{}
 	waitErr     error
+	tailGrace   time.Duration
 	levelMu     sync.Mutex
 	dataStart   int64
 	levelOffset int64
@@ -350,6 +341,18 @@ func (s *osRecordingSession) ReadLevel() LevelSample {
 }
 
 func (s *osRecordingSession) stopProcess() error {
+	// Allow trailing PCM still inside OS/Bluetooth audio buffers to flush to disk
+	// before stopping the capture process (never waited on Cancel).
+	if s.tailGrace > 0 {
+		grace := time.NewTimer(s.tailGrace)
+		select {
+		case <-s.exited:
+			grace.Stop()
+			s.cancel()
+			return s.waitErr
+		case <-grace.C:
+		}
+	}
 	if s.backend == "ffmpeg" && s.stdin != nil {
 		_, _ = io.WriteString(s.stdin, "q\n")
 		_ = s.stdin.Close()

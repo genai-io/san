@@ -40,6 +40,8 @@ type AudioTarget struct {
 	Provider string
 	ModelID  string
 	API      ai.API
+	BaseURL  string
+	DataURI  bool
 }
 
 // AudioTranscription holds one completed audio-to-text transcription.
@@ -151,10 +153,16 @@ func ResolveAudioTarget(target ResolvedModel) (AudioTarget, error) {
 	if pid != "" {
 		displayRef = providerKey(pid, auth) + "/" + modelID
 	}
-	if pid != Google {
-		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable Gemini model in /models → Auto for voice", displayRef)
+	switch pid {
+	case Google:
+		return resolveGoogleAudioTarget(auth, modelID, displayRef)
+	case Alibaba:
+		return resolveAlibabaAudioTarget(auth, modelID, displayRef)
+	case CustomProvider:
+		return resolveCustomAudioTarget(auth, modelID, displayRef)
+	default:
+		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto for voice", displayRef)
 	}
-	return resolveGoogleAudioTarget(auth, modelID, displayRef)
 }
 
 func resolveGoogleAudioTarget(auth AuthMethod, modelID, displayRef string) (AudioTarget, error) {
@@ -228,7 +236,7 @@ func ResolveFastAudioTarget(cfg *setting.Data) (AudioTarget, error) {
 
 	provPart, modelID, ok := strings.Cut(strings.TrimSpace(slot.Model), "/")
 	if !ok || strings.TrimSpace(modelID) == "" {
-		return AudioTarget{}, fmt.Errorf("Fast model %q does not support voice input; choose an audio-capable Gemini model in /models → Auto", slot.Model)
+		return AudioTarget{}, fmt.Errorf("Fast model %q does not support voice input; choose an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto", slot.Model)
 	}
 	provPart = strings.ToLower(strings.TrimSpace(provPart))
 	modelID = strings.TrimSpace(modelID)
@@ -240,8 +248,16 @@ func ResolveFastAudioTarget(cfg *setting.Data) (AudioTarget, error) {
 		return resolveGoogleAudioTarget(AuthAPIKey, modelID, slot.Model)
 	case "google:vertex", "vertex":
 		return resolveGoogleAudioTarget(AuthVertex, modelID, slot.Model)
+	case "alibaba":
+		return resolveAlibabaAudioTarget("", modelID, slot.Model)
+	case "alibaba:api_key":
+		return resolveAlibabaAudioTarget(AuthAPIKey, modelID, slot.Model)
+	case "custom":
+		return resolveCustomAudioTarget("", modelID, slot.Model)
+	case "custom:api_key":
+		return resolveCustomAudioTarget(AuthAPIKey, modelID, slot.Model)
 	default:
-		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable Gemini model in /models → Auto for voice", slot.Model)
+		return AudioTarget{}, fmt.Errorf("Fast model %q is text-only; choose an audio-capable model (e.g. Gemini or Qwen-Omni) in /models → Auto for voice", slot.Model)
 	}
 }
 
@@ -269,7 +285,7 @@ func geminiVendorIDForAPI(api ai.API) string {
 }
 
 // TranscribeAudio sends raw audio bytes (e.g. audio/wav) to the audio-capable
-// models.fast Gemini endpoint and returns the verbatim transcript.
+// models.fast endpoint and returns the verbatim transcript.
 func TranscribeAudio(ctx context.Context, cfg *setting.Data, audio []byte, mimeType string) (AudioTranscription, error) {
 	target, err := ResolveFastAudioTarget(cfg)
 	if err != nil {
@@ -278,8 +294,8 @@ func TranscribeAudio(ctx context.Context, cfg *setting.Data, audio []byte, mimeT
 	return TranscribeAudioWithTarget(ctx, target, audio, mimeType)
 }
 
-// TranscribeAudioWithTarget sends raw audio bytes to an already-resolved Gemini
-// audio endpoint and returns the verbatim transcript.
+// TranscribeAudioWithTarget sends raw audio bytes to an already-resolved audio
+// endpoint and returns the verbatim transcript.
 func TranscribeAudioWithTarget(ctx context.Context, target AudioTarget, audio []byte, mimeType string) (AudioTranscription, error) {
 	res, err := CompleteAudioPromptWithTarget(ctx, target, geminiAudioTranscribePrompt, "Transcribe this audio.", audio, mimeType, 512)
 	if err != nil {
@@ -300,14 +316,15 @@ func CompleteAudioPrompt(ctx context.Context, cfg *setting.Data, systemPrompt, u
 }
 
 // CompleteAudioPromptWithTarget sends raw audio bytes to an already-resolved
-// Gemini audio endpoint alongside a custom system prompt and user context in
-// one multimodal round-trip. Optional CompletionAdmission records the request
-// and token usage into the owning session for Inspector visibility.
+// audio endpoint alongside a custom system prompt and user context in one
+// multimodal round-trip. Optional CompletionAdmission records the request and
+// token usage into the owning session for Inspector visibility.
 func CompleteAudioPromptWithTarget(ctx context.Context, target AudioTarget, systemPrompt, userPrompt string, audio []byte, mimeType string, maxOutputTokens int, admission ...CompletionAdmission) (AudioTranscription, error) {
 	if len(audio) == 0 {
 		return AudioTranscription{}, errors.New("empty audio payload")
 	}
-	if strings.TrimSpace(mimeType) == "" {
+	mimeType = strings.TrimSpace(mimeType)
+	if mimeType == "" {
 		mimeType = "audio/wav"
 	}
 	if maxOutputTokens <= 0 {
@@ -351,6 +368,21 @@ func CompleteAudioPromptWithTarget(ctx context.Context, target AudioTarget, syst
 	}
 
 	start := time.Now()
+	if target.API == ai.APIOpenAIChat {
+		text, usage, err := completeOpenAIAudio(ctx, target, systemPrompt, userPrompt, audio, mimeType, maxOutputTokens)
+		if err != nil {
+			recordOutcome("", usage, err)
+			return AudioTranscription{}, err
+		}
+		trimmed := strings.TrimSpace(text)
+		recordOutcome(trimmed, usage, nil)
+		return AudioTranscription{
+			Text:    trimmed,
+			Target:  target,
+			Elapsed: time.Since(start),
+		}, nil
+	}
+
 	endpointURL, headers, err := buildGeminiAudioEndpoint(ctx, target)
 	if err != nil {
 		recordOutcome("", ai.Usage{}, err)
