@@ -1143,3 +1143,111 @@ func TestAutoSwitchRuleEditorScrollUnchangedAndGuards(t *testing.T) {
 		t.Fatalf("unchanged Enter on custom rule triggered redundant save: %v", saved)
 	}
 }
+
+func TestModelPickerCustomProviderFormFieldMaskingAndOptionalKey(t *testing.T) {
+	ctx := tui.RenderContext{Theme: theme.DefaultDark(), Viewport: term.Size{Width: 96, Height: 30}}
+
+	var connectedProvider string
+	var connectedAuth llm.AuthMethod
+	var connectedSecrets map[string]string
+	p := NewModelPicker(nil, []ProviderEntry{
+		{
+			ID:   string(llm.CustomProvider),
+			Name: "Custom",
+			AuthMethods: []AuthMethodEntry{
+				{
+					ProviderID:      string(llm.CustomProvider),
+					AuthMethod:      llm.AuthAPIKey,
+					DisplayName:     "OpenAI-Compatible",
+					Status:          llm.StatusNotConfigured,
+					EnvVars:         []string{llm.CustomBaseURLEnvVar},
+					OptionalEnvVars: []string{llm.CustomAPIKeyEnvVar},
+					Hint:            "OpenAI-compatible endpoint. API key is optional.",
+				},
+			},
+		},
+	}, ModelPickerCallbacks{
+		OnConnect: func(pid string, auth llm.AuthMethod, secrets map[string]string) {
+			connectedProvider = pid
+			connectedAuth = auth
+			connectedSecrets = secrets
+		},
+	})
+	p.SetFocused(true)
+
+	// Enter opens the inline form for Custom.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.credForm.active {
+		t.Fatal("expected custom credential form to open")
+	}
+
+	// Submitting empty base URL reports required error instead of calling OnConnect.
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if connectedProvider != "" {
+		t.Fatalf("unexpected OnConnect with empty base URL: %+v", connectedSecrets)
+	}
+	errPlain := ansi.Strip(strings.Join(p.Render(ctx, 92), "\n"))
+	if !strings.Contains(errPlain, llm.CustomBaseURLEnvVar+" is required") || !strings.Contains(errPlain, "(optional · blank for none)") {
+		t.Fatalf("expected required error and optional placeholder:\n%s", errPlain)
+	}
+
+	// Invalid base URL fails inline without closing the form or discarding pasted API key.
+	for _, r := range "localhost:8000/v1" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for _, r := range "sk-keep" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !p.credForm.active || connectedProvider != "" {
+		t.Fatalf("expected inline validation error to keep form open, active=%v connected=%q", p.credForm.active, connectedProvider)
+	}
+	badURLPlain := ansi.Strip(strings.Join(p.Render(ctx, 92), "\n"))
+	if !strings.Contains(badURLPlain, "invalid base URL") || !strings.Contains(badURLPlain, "•••••••") {
+		t.Fatalf("expected inline URL error while keeping API key:\n%s", badURLPlain)
+	}
+
+	// Clear invalid URL and enter valid base URL; verify it renders unmasked (plain text).
+	for range len("localhost:8000/v1") {
+		p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	}
+	for _, r := range "http://localhost:8000/v1" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	urlPlain := ansi.Strip(strings.Join(p.Render(ctx, 92), "\n"))
+	if !strings.Contains(urlPlain, "http://localhost:8000/v1") {
+		t.Fatalf("expected base URL to render unmasked:\n%s", urlPlain)
+	}
+	if !strings.Contains(urlPlain, "Type or paste value · Tab next field") {
+		t.Fatalf("expected value hint on URL field:\n%s", urlPlain)
+	}
+
+	// Tab to optional API key and verify key input is masked and hint switches to key.
+	p.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	for range len("sk-keep") {
+		p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	}
+	for _, r := range "sk-secret" {
+		p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	keyPlain := ansi.Strip(strings.Join(p.Render(ctx, 92), "\n"))
+	if strings.Contains(keyPlain, "sk-secret") || !strings.Contains(keyPlain, "•••••••••") {
+		t.Fatalf("expected API key to be masked:\n%s", keyPlain)
+	}
+	if !strings.Contains(keyPlain, "Type or paste key · Tab next field") {
+		t.Fatalf("expected key hint on API key field:\n%s", keyPlain)
+	}
+
+	// Clear optional API key and submit with base URL alone.
+	for range len("sk-secret") {
+		p.HandleKey(term.KeyEvent{Code: term.KeyBackspace})
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if connectedProvider != string(llm.CustomProvider) || connectedAuth != llm.AuthAPIKey {
+		t.Fatalf("OnConnect = (%q, %q), want (custom, api_key)", connectedProvider, connectedAuth)
+	}
+	if connectedSecrets[llm.CustomBaseURLEnvVar] != "http://localhost:8000/v1" || connectedSecrets[llm.CustomAPIKeyEnvVar] != "" {
+		t.Fatalf("connectedSecrets = %+v, want base URL only", connectedSecrets)
+	}
+}

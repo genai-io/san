@@ -210,6 +210,10 @@ func GetProvidersWithStatus(store *Store) map[ProviderID][]AuthMethodStatus {
 		switch {
 		case store.IsConnected(entry.meta.Provider, entry.meta.AuthMethod):
 			status = StatusConnected
+		case entry.meta.Provider == CustomProvider:
+			if _, err := ValidateCustomBaseURL(ResolveCustomBaseURL(store)); err == nil {
+				status = StatusAvailable
+			}
 		case IsReady(entry.meta):
 			status = StatusAvailable
 		}
@@ -221,6 +225,10 @@ func GetProvidersWithStatus(store *Store) map[ProviderID][]AuthMethodStatus {
 // IsReady reports whether an auth method's credentials are in place, so it can
 // be shown as available to connect.
 func IsReady(meta Meta) bool {
+	if meta.Provider == CustomProvider {
+		_, err := ValidateCustomBaseURL(ResolveCustomBaseURL(nil))
+		return err == nil
+	}
 	if meta.AuthMethod == AuthVertex {
 		return len(meta.EnvVars) > 0 && HasVertexADC() && ResolveVertexProject(meta.EnvVars[0]) != ""
 	}
@@ -276,6 +284,10 @@ func envAuthMethods(provider ProviderID) []AuthMethod {
 // so a provider disconnected in /models is never silently re-enabled from a
 // previously saved secret.
 func metaEnvReady(meta Meta) bool {
+	if meta.Provider == CustomProvider {
+		_, err := ValidateCustomBaseURL(firstEnv(CustomBaseURLEnvVar))
+		return err == nil
+	}
 	if meta.AuthMethod == AuthVertex {
 		return len(meta.EnvVars) > 0 && HasVertexADC() && vertexProjectFromEnv(meta.EnvVars[0]) != ""
 	}

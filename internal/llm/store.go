@@ -3,6 +3,7 @@ package llm
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/genai-io/san/internal/infra/atomicfile"
 	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/setting"
 )
 
@@ -51,7 +53,9 @@ const (
 	// CustomProvider is the provider name the user-defined endpoint is
 	// registered and stored under.
 	CustomProvider ProviderID = "custom"
-	// CustomAPIKeyEnvVar is where its credential is kept.
+	// CustomBaseURLEnvVar is the env var and form field for the custom endpoint URL.
+	CustomBaseURLEnvVar = "SAN_CUSTOM_BASE_URL"
+	// CustomAPIKeyEnvVar is where its optional credential is kept.
 	CustomAPIKeyEnvVar = "SAN_CUSTOM_API_KEY"
 )
 
@@ -671,4 +675,45 @@ func (s *Store) SetCustomProvider(cfg CustomProviderConfig) error {
 
 	s.data.CustomProvider = &cfg
 	return s.save()
+}
+
+// ClearCustomProvider removes the stored custom provider config.
+func (s *Store) ClearCustomProvider() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.data.CustomProvider = nil
+	return s.save()
+}
+
+// ResolveCustomBaseURL returns the configured base URL for the custom provider,
+// following San's standard precedence: SAN_CUSTOM_BASE_URL env var > providers.json > secrets store.
+func ResolveCustomBaseURL(store *Store) string {
+	if envURL := strings.TrimRight(strings.TrimSpace(os.Getenv(CustomBaseURLEnvVar)), "/"); envURL != "" {
+		return envURL
+	}
+	if store != nil {
+		if cp := store.CustomProvider(); cp != nil {
+			if baseURL := strings.TrimRight(strings.TrimSpace(cp.BaseURL), "/"); baseURL != "" {
+				return baseURL
+			}
+		}
+	}
+	if sec := secret.Default(); sec != nil {
+		return strings.TrimRight(strings.TrimSpace(sec.Get(CustomBaseURLEnvVar)), "/")
+	}
+	return ""
+}
+
+// ValidateCustomBaseURL checks and normalizes a user-supplied custom endpoint URL.
+func ValidateCustomBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("%s is required", CustomBaseURLEnvVar)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid base URL %q: expected http:// or https:// URL without query or fragment", trimmed)
+	}
+	return trimmed, nil
 }

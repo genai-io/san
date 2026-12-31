@@ -152,7 +152,14 @@ var vendorEntries = []vendorEntry{
 		vendorID: "agnesai",
 	},
 	{
-		meta:      Meta{Provider: CustomProvider, AuthMethod: AuthAPIKey, EnvVars: []string{CustomAPIKeyEnvVar}, DisplayName: "Direct API"},
+		meta: Meta{
+			Provider:        CustomProvider,
+			AuthMethod:      AuthAPIKey,
+			EnvVars:         []string{CustomBaseURLEnvVar},
+			OptionalEnvVars: []string{CustomAPIKeyEnvVar},
+			DisplayName:     "OpenAI-Compatible",
+			Hint:            "OpenAI-compatible endpoint (e.g. https://api.example.com/v1 or http://localhost:8000/v1). API key is optional for local servers.",
+		},
 		configure: configureCustom,
 	},
 }
@@ -267,19 +274,26 @@ func configureVolcengine(vendor catalog.Vendor, cfg *endpoint.Config) error {
 // user configured in the app. It exists in no catalog, so San supplies what a
 // vendor entry would have said: the protocol, the host, and nothing else.
 func customVendor() (catalog.Vendor, error) {
-	store, err := NewStore()
-	if err != nil {
-		return catalog.Vendor{}, fmt.Errorf("llm: loading the provider store: %w", err)
+	rawURL := firstEnv(CustomBaseURLEnvVar)
+	if rawURL == "" {
+		store, err := NewStore()
+		if err != nil {
+			return catalog.Vendor{}, fmt.Errorf("llm: loading the provider store: %w", err)
+		}
+		rawURL = ResolveCustomBaseURL(store)
 	}
-	cfg := store.CustomProvider()
-	if cfg == nil || cfg.BaseURL == "" {
-		return catalog.Vendor{}, fmt.Errorf("custom provider not configured: set a base URL under /models > Providers > Custom")
+	if rawURL == "" {
+		return catalog.Vendor{}, fmt.Errorf("custom provider not configured: set %s in /models under Custom", CustomBaseURLEnvVar)
+	}
+	baseURL, err := ValidateCustomBaseURL(rawURL)
+	if err != nil {
+		return catalog.Vendor{}, err
 	}
 	return catalog.Vendor{
 		ID:          string(CustomProvider),
 		DisplayName: "Custom",
 		API:         ai.APIOpenAIChat,
-		BaseURL:     cfg.BaseURL,
+		BaseURL:     baseURL,
 		KeyEnv:      []string{CustomAPIKeyEnvVar},
 		Compat:      ai.OpenAIChatCompat{},
 	}, nil

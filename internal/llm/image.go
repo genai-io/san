@@ -80,7 +80,7 @@ func AvailableImageModels(store *Store, cfg *setting.Data) []ImageModelEntry {
 	hasGoogleVertex := hasGoogleVertexConfig(store)
 	hasOpenAIKey := hasOpenAIImageKey(store)
 	hasOpenRouterKey := hasOpenRouterImageKey()
-	hasCustom := store != nil && store.CustomProvider() != nil && strings.TrimSpace(store.CustomProvider().BaseURL) != ""
+	hasCustom := ResolveCustomBaseURL(store) != ""
 
 	byProvider := make(map[string][]ImageModelEntry)
 	collect := func(e ImageModelEntry) {
@@ -385,12 +385,7 @@ func ResolveImageClient(ctx context.Context, store *Store, cfg *setting.Data, ov
 		return client, ImageTarget{Ref: "openrouter/" + modelID, Provider: "openrouter", ModelID: modelID, API: api}, nil
 
 	case "custom", "custom:api_key":
-		var baseURL string
-		if store != nil {
-			if cp := store.CustomProvider(); cp != nil {
-				baseURL = strings.TrimSpace(cp.BaseURL)
-			}
-		}
+		baseURL := ResolveCustomBaseURL(store)
 		if baseURL == "" {
 			return nil, ImageTarget{}, fmt.Errorf("custom provider base URL is not configured for image model %s", ref)
 		}
