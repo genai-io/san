@@ -19,51 +19,58 @@ The same front-end also drives single-hop multimodal `/voice` input.
 ```text
 1. IDLE (System 2 is waiting)
 ──────────────────────────────────────────────────────────────────────────────
-  User Input
-   ├─ Text matches coding/file/image (0ms gate) ──────────────────────┐
-   │                                                                  │
-   └─ Voice (WAV) or general text                                     │
-        │                                                             │
-        ▼                                                             │
-  ┌──────────────────────────────────────────────────────────┐        │
-  │ System 1 · Fast Model (stateless, no tools)              │        │
-  │ Input: WAV/Text + Snapshot (model IDs, files, todos, 3t) │        │
-  └──────────────────────────┬───────────────────────────────┘        │
-                             │                                        │
-            ┌────────────────┴────────────────┐                       │
-            ▼                                 ▼                       │
-   REPLY / CLARIFY                      DELEGATE #k                   │
-    • Stream reply (+ OS TTS)            • Discard S1 draft           │
-    • S2 messages[] UNTOUCHED            • Keep Transcript + S2 model │
-      (Prompt Cache stays warm)               │                       │
-    • Buffer in autoFast.exchanges            ▼                       ▼
-      (max 2 recent turns) ──────► ┌────────────────────────────────────────┐
-        (drained as tail reminder) │ System 2 · Reasoning Model             │
-                                   │ messages[]:                            │
-                                   │   [ Warm Prefix ... (unchanged) ]      │
-                                   │ + [ User: <Transcript / Text>   ]      │
-                                   │ + [ <system-reminder> (if any)  ]      │
-                                   └────────────────────────────────────────┘
+  User Input (Voice WAV or Text)
+   │
+   ├─[Text hits coding / file / image (0ms gate)]─────────────────────────┐
+   │                                                                      │
+   └─[Voice WAV or general text]                                          │
+       ▼                                                                  │
+  ┌──────────────────────────────────────────────────────────────────┐    │
+  │ System 1 · Fast Model (stateless, no tools)                      │    │
+  │ Reads: WAV/Text + Snapshot (model IDs, files, todos, last 3t)    │    │
+  └────────────────────────────────┬─────────────────────────────────┘    │
+                                   │                                      │
+                 ┌─────────────────┴────────────────┐                     │
+                 ▼                                  ▼                     │
+  ┌──────────────────────────────┐  ┌────────────────────────────────┐    │
+  │ Action: REPLY or CLARIFY     │  │ Action: DELEGATE #k            │    │
+  │ • Stream reply (+ OS TTS)    │  │ • Discard S1 draft             │    │
+  │ • Save Q&A to Fast Buffer    │  │ • Forward typed text or voice  │    │
+  │   (keeps last 2 turns)       │  │   transcript + chosen S2 model │    │
+  │ ■ TURN ENDS HERE             │  └───────────────┬────────────────┘    │
+  │   (System 2 is NOT called)   │                  │                     │
+  └──────────────────────────────┘                  ▼                     ▼
+                                    ┌────────────────────────────────────────┐
+                                    │ System 2 · Reasoning Model (starts)    │
+                                    │                                        │
+                                    │ Context sent to System 2 (messages[]): │
+                                    │  1. Warm prefix          [unchanged]   │
+                                    │  2. User: <typed or voice transcript>  │
+                                    │  3. <system-reminder>    [optional]    │
+                                    │     (drains Fast Buffer from earlier   │
+                                    │      REPLY/CLARIFY turns, then clears) │
+                                    └────────────────────────────────────────┘
 
 
 2. BUSY (System 2 is running tools / streaming)
 ──────────────────────────────────────────────────────────────────────────────
   User Input (Voice WAV or Text)
-        │
-        ▼
-  ┌──────────────────────────────────────────────────────────┐
-  │ System 1 · Fast Model (stateless, no tools)              │
-  │ Input: WAV/Text + Live Snapshot (BUSY phase/tool, todos) │
-  └──────────────┬─────────────────┬────────────────┬────────┘
-                 │                 │                │
-                 ▼                 ▼                ▼
-              REPLY             STEER           INTERRUPT
-         • Side answer      • Do NOT cancel    • Cancel active turn
-         • S2 keeps going   • Enqueue tail of  • Push front of
-         • Buffer in          pendingQueue       pendingQueue
-           exchanges        • Inject as next   • Restart S2 now
-           (sync next turn)   User msg after     with User msg +
-                              current tool       tail reminder
+       │
+       ▼
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ System 1 · Fast Model (stateless, no tools)                              │
+  │ Reads: WAV/Text + Live Snapshot (BUSY phase/tool, todos, last 3t)        │
+  └─────────┬────────────────────────┬──────────────────────────┬────────────┘
+            │                        │                          │
+            ▼                        ▼                          ▼
+  ┌────────────────────┐  ┌──────────────────────┐  ┌────────────────────────┐
+  │ Action: REPLY      │  │ Action: STEER        │  │ Action: INTERRUPT      │
+  │ • Answer side Q    │  │ • Keep S2 running    │  │ • Cancel current turn  │
+  │ • Do NOT interrupt │  │ • Push to queue tail │  │ • Push to queue front  │
+  │ • Save Q&A to Fast │  │ • Inject as next     │  │ • Restart System 2 now │
+  │   Buffer           │  │   User msg after     │  │   with User msg +      │
+  │ ■ S2 keeps running │  │   current tool ends  │  │   optional reminder    │
+  └────────────────────┘  └──────────────────────┘  └────────────────────────┘
 ```
 
 ## Key Engineering Tradeoffs
