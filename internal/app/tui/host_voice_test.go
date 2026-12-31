@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/genai-io/san/internal/app/tui/chat"
+	"github.com/genai-io/san/internal/app/tui/overlay"
 	"github.com/genai-io/san/internal/auto"
+	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -269,8 +271,8 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		}
 		h.syncVoiceComposer()
 		out := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if strings.Contains(out, "voice") {
-			t.Fatalf("text-only fast model should not show voice hint, got %q", out)
+		if strings.Contains(out, "speak") || strings.Contains(out, "voice") {
+			t.Fatalf("text-only fast model should not show voice prompt, got %q", out)
 		}
 		if h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'y', Mod: term.ModCtrl}) {
 			t.Fatal("Ctrl+Y should not trigger recording for a text-only fast model")
@@ -293,20 +295,31 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 			t.Fatal("expected connected Gemini fast model with voice mode on to enable voice")
 		}
 		outVoice := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if !strings.Contains(outVoice, "◎ Space voice") {
-			t.Fatalf("empty composer should show ◎ Space voice hint, got %q", outVoice)
+		if !strings.Contains(outVoice, "Tap Space to speak, or type a message…") {
+			t.Fatalf("empty composer should show inline voice placeholder, got %q", outVoice)
 		}
-		if idx := strings.Index(outVoice, "◎ Space voice"); idx < 50 {
-			t.Fatalf("expected ◎ Space voice right-aligned near right edge (width 80), got index %d in %q", idx, outVoice)
+		if idx := strings.Index(outVoice, "Tap Space to speak"); idx > 10 {
+			t.Fatalf("expected inline voice placeholder near left cursor, got index %d in %q", idx, outVoice)
 		}
+		h.view.Composer.SetGhostSuggestion("run the tests")
+		ghostOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+		if !strings.Contains(ghostOut, "run the tests") || !strings.Contains(ghostOut, "Space speak") {
+			t.Fatalf("ghost suggestion should take inline slot with Space speak fallback on right, got %q", ghostOut)
+		}
+		h.view.Composer.SetGhostSuggestion("")
 		h.view.Composer.SetText("draft")
 		draftOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if !strings.Contains(draftOut, "◎ Ctrl+Y voice") {
-			t.Fatalf("non-empty composer should shift hint to ◎ Ctrl+Y voice, got %q", draftOut)
+		if !strings.Contains(draftOut, "Ctrl+Y speak") {
+			t.Fatalf("non-empty composer should shift hint to Ctrl+Y speak, got %q", draftOut)
+		}
+		h.view.Composer.SetText("line 1\nline 2")
+		multiOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
+		if !strings.Contains(multiOut, "Ctrl+Y speak") {
+			t.Fatalf("multi-line composer should keep Ctrl+Y speak hint on trailing line, got %q", multiOut)
 		}
 		h.view.Composer.SetText(strings.Repeat("a", 70))
 		longOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-		if strings.Contains(longOut, "voice") {
+		if strings.Contains(longOut, "speak") {
 			t.Fatalf("expected right-aligned hint to yield when input nears right edge, got %q", longOut)
 		}
 		h.view.Composer.SetText("")
@@ -317,6 +330,11 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		h.settings = setting.New(snap2)
 		if h.voiceAvailable() {
 			t.Fatal("capability gating latched true after switching away from Gemini")
+		}
+		h.syncVoiceCapability()
+		degradedStatus := ansi.Strip(strings.Join(h.view.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+		if !strings.Contains(degradedStatus, "○ voice (needs audio Fast model)") {
+			t.Fatalf("expected degraded voice badge in status bar, got %q", degradedStatus)
 		}
 	})
 
@@ -372,8 +390,8 @@ func TestHostVoiceCancelSpeakToggleAndBusyMode(t *testing.T) {
 		if strings.Contains(compOut, "Transcribing") || !strings.Contains(compOut, "important draft") {
 			t.Fatalf("composer should return to normal draft during transcribing, got %q", compOut)
 		}
-		if !h.view.Wait.Active() || !h.view.Wait.HasExplicitLabel() {
-			t.Fatal("expected view.Wait spinner active with Transcribing label")
+		if !h.view.Wait.Active() || !h.view.Wait.HasExplicitLabel() || !strings.Contains(h.view.Wait.Label(), "Esc cancel") {
+			t.Fatalf("expected view.Wait spinner active with Transcribing + Esc cancel label, got active=%v label=%q", h.view.Wait.Active(), h.view.Wait.Label())
 		}
 		if !h.handleGlobalKey(term.KeyEvent{Code: term.KeyEscape}) {
 			t.Fatal("Esc during voiceTranscribing should cancel")
@@ -529,6 +547,8 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 		},
 	}
 	h := newFastTestHost(t, backend)
+	h.commands = command.NewRegistry(command.Options{})
+	h.engine = tui.New(tui.Options{})
 	if err := setting.UpdateModelSlotAt(setting.SlotFast, setting.ModelConfig{Model: "fasttest:api_key/fast-1", Effort: "low"}, setting.ScopeUser); err != nil {
 		t.Fatalf("UpdateModelSlotAt: %v", err)
 	}
@@ -549,15 +569,57 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 		t.Fatal("Space and Ctrl+Y should not be intercepted when voice mode is off")
 	}
 
-	// /voice toggles voice mode ON and shows Space hint when empty.
+	// Dynamic slash suggestions show [off] before enabling.
+	h.updateSlashSuggestions("/voice")
+	if sel, ok := h.view.Suggestions.Selected(); !ok || !strings.Contains(sel.Description, "[off]") {
+		t.Fatalf("expected /voice suggestion to show [off], got %+v (ok=%v)", sel, ok)
+	}
+	h.view.Suggestions.Clear()
+
+	// /voice with no args opens the Voice configuration panel; m opens /models directly on Auto tab.
 	h.handleVoiceCommand("")
+	vp, ok := h.activeOverlayComp.(*overlay.VoicePanel)
+	if !ok || vp == nil {
+		t.Fatalf("expected /voice to open overlay.VoicePanel, got %T", h.activeOverlayComp)
+	}
+	vp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'm'})
+	mp, ok := h.activeOverlayComp.(*overlay.ModelPicker)
+	if !ok || mp == nil {
+		t.Fatalf("expected m in VoicePanel to open ModelPicker, got %T", h.activeOverlayComp)
+	}
+	mpOut := ansi.Strip(strings.Join(mp.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	if !strings.Contains(mpOut, "Fast model (System 1)") {
+		t.Fatalf("expected m in VoicePanel to open ModelPicker directly on Auto tab, got:\n%s", mpOut)
+	}
+	h.dismissOverlay()
+
+	// Re-open /voice panel; Space toggles voice mode ON in place and Esc closes.
+	h.handleVoiceCommand("")
+	vp, ok = h.activeOverlayComp.(*overlay.VoicePanel)
+	if !ok || vp == nil {
+		t.Fatalf("expected /voice to open overlay.VoicePanel, got %T", h.activeOverlayComp)
+	}
+	vp.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
+	vp.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if h.activeOverlay != nil {
+		t.Fatal("expected Esc to close VoicePanel")
+	}
 	if !h.voiceModeEnabled() || !h.voiceAvailable() {
-		t.Fatalf("expected /voice to enable voice mode, enabled=%v avail=%v", h.voiceModeEnabled(), h.voiceAvailable())
+		t.Fatalf("expected VoicePanel toggle to enable voice mode, enabled=%v avail=%v", h.voiceModeEnabled(), h.voiceAvailable())
 	}
 	emptyOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if !strings.Contains(emptyOut, "◎ Space voice") {
-		t.Fatalf("expected ◎ Space voice hint when empty, got %q", emptyOut)
+	if !strings.Contains(emptyOut, "Tap Space to speak, or type a message…") {
+		t.Fatalf("expected inline voice placeholder when empty, got %q", emptyOut)
 	}
+	statusOut := ansi.Strip(strings.Join(h.view.StatusBar.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 100), "\n"))
+	if !strings.Contains(statusOut, "◉ voice") {
+		t.Fatalf("expected persistent ◉ voice badge in status bar, got %q", statusOut)
+	}
+	h.updateSlashSuggestions("/voice")
+	if sel, ok := h.view.Suggestions.Selected(); !ok || !strings.Contains(sel.Description, "[on · speak off]") {
+		t.Fatalf("expected /voice suggestion to reflect [on · speak off], got %+v (ok=%v)", sel, ok)
+	}
+	h.view.Suggestions.Clear()
 
 	// Empty composer + Space starts recording; immediate key-repeat Space is debounced,
 	// and Space after debounce stops & sends.
@@ -567,9 +629,12 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 	if h.autoVoice.phase != voiceRecording || rec.starts != 1 {
 		t.Fatalf("after first Space: phase=%v starts=%d", h.autoVoice.phase, rec.starts)
 	}
-	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if !strings.Contains(recOut, "Space/Enter send") {
-		t.Fatalf("expected recording hint to mention Space/Enter send, got %q", recOut)
+	recOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 140), "\n"))
+	if !strings.Contains(recOut, "Space/Enter send · Tab edit · Esc cancel") {
+		t.Fatalf("expected recording hint with Tab edit, got %q", recOut)
+	}
+	if idx := strings.Index(recOut, "Space/Enter send"); idx > 40 {
+		t.Fatalf("expected recording controls clustered near left status on wide terminal, got index %d in %q", idx, recOut)
 	}
 	if !h.handleGlobalKey(spaceKey) {
 		t.Fatal("debounced Space during recording should still be consumed")
@@ -605,8 +670,8 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 	// Non-empty composer: Space types normally (not intercepted), Ctrl+Y still records & preserves draft.
 	h.view.Composer.SetText("hello")
 	draftOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if !strings.Contains(draftOut, "◎ Ctrl+Y voice") {
-		t.Fatalf("expected ◎ Ctrl+Y voice hint when draft present, got %q", draftOut)
+	if !strings.Contains(draftOut, "Ctrl+Y speak") {
+		t.Fatalf("expected Ctrl+Y speak hint when draft present, got %q", draftOut)
 	}
 	if h.handleGlobalKey(spaceKey) {
 		t.Fatal("Space with non-empty composer must fall through for normal typing")
@@ -627,8 +692,8 @@ func TestHostVoiceModeToggleAndSpaceTap(t *testing.T) {
 	}
 	h.view.Composer.SetText("")
 	offOut := ansi.Strip(strings.Join(h.view.Composer.Render(tui.RenderContext{Theme: chat.DarkTheme()}, 80), "\n"))
-	if strings.Contains(offOut, "voice") {
-		t.Fatalf("expected no voice hint when voice mode is off, got %q", offOut)
+	if strings.Contains(offOut, "speak") || strings.Contains(offOut, "voice") {
+		t.Fatalf("expected no voice prompt when voice mode is off, got %q", offOut)
 	}
 	if h.handleGlobalKey(spaceKey) {
 		t.Fatal("Space should not trigger recording after /voice off")

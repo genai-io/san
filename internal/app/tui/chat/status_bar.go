@@ -47,6 +47,12 @@ type Status struct {
 	DeskWaiting  int
 	DeskAutonomy string
 	DeskAutoWake bool
+
+	// Voice mode state rendered persistently on the left when enabled.
+	VoiceEnabled     bool
+	VoiceAvailable   bool
+	VoiceSpeak       bool
+	VoiceUnavailable string
 }
 
 type colSpan struct {
@@ -168,6 +174,13 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 					s.autonomyBadge = colSpan{start: inset, end: inset + ansi.Width("manual mode")}
 				}
 			}
+			if voiceLabel := formatVoiceStatus(snap, th); voiceLabel != "" {
+				if left == "" {
+					left = voiceLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + voiceLabel
+				}
+			}
 		} else {
 			modeLabel, modeHint := formatOperationMode(snap, th)
 			left = modeLabel
@@ -176,6 +189,13 @@ func (s *StatusBar) Render(ctx tui.RenderContext, width int) []string {
 				left = th.Fg(th.Muted, "default mode (shift+tab to cycle · / for commands)")
 			case snap.ModeHint:
 				left += modeHint
+			}
+			if voiceLabel := formatVoiceStatus(snap, th); voiceLabel != "" {
+				if left == "" {
+					left = voiceLabel
+				} else {
+					left += th.Fg(th.Dim, "  ") + voiceLabel
+				}
 			}
 			if deskLabel := formatDeskStatus(snap, th); deskLabel != "" {
 				if left == "" {
@@ -398,6 +418,24 @@ func formatOperationMode(snap Status, th *theme.Theme) (label, hint string) {
 	default:
 		return "", ""
 	}
+}
+
+func formatVoiceStatus(snap Status, th *theme.Theme) string {
+	if !snap.VoiceEnabled {
+		return ""
+	}
+	if !snap.VoiceAvailable {
+		reason := sanitizeSingleLine(snap.VoiceUnavailable)
+		if reason == "" {
+			reason = "unavailable"
+		}
+		return th.Fg(th.Warning, "○ ") + th.Fg(th.Dim, "voice ("+reason+")")
+	}
+	label := th.Fg(th.Focus, "◉ ") + th.Fg(th.Muted, "voice")
+	if snap.VoiceSpeak {
+		label += th.Fg(th.Dim, " · ") + th.Fg(th.Muted, "speak")
+	}
+	return label
 }
 
 func formatDeskStatus(snap Status, th *theme.Theme) string {

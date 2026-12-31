@@ -226,3 +226,64 @@ func TestStatusBarDeskAutonomy(t *testing.T) {
 		t.Fatalf("active DeskAutoWake should pulse the ⏵⏵ chevron across frames")
 	}
 }
+
+func TestStatusBarVoiceIndicators(t *testing.T) {
+	sb := NewStatusBar()
+	th := DarkTheme()
+	th.Profile = theme.ProfileTrueColor
+	ctx := tui.RenderContext{Theme: th}
+
+	sb.Update(Status{
+		VoiceEnabled:   false,
+		VoiceAvailable: true,
+		ModelName:      "gemini-2.5-flash",
+	})
+	if plain := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n")); strings.Contains(plain, "voice") {
+		t.Fatalf("disabled voice should not render in status bar: %q", plain)
+	}
+
+	sb.Update(Status{
+		VoiceEnabled:   true,
+		VoiceAvailable: true,
+		VoiceSpeak:     false,
+		ModelName:      "gemini-2.5-flash",
+	})
+	ready := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.HasPrefix(ready, " ◉ voice") || strings.Contains(ready, "speak") {
+		t.Fatalf("expected ◉ voice badge without speak: %q", ready)
+	}
+
+	sb.Update(Status{
+		OperationMode:  setting.ModeAutoAccept,
+		VoiceEnabled:   true,
+		VoiceAvailable: true,
+		VoiceSpeak:     true,
+		ModelName:      "gemini-2.5-flash",
+	})
+	withSpeak := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(withSpeak, "⏵⏵ accept edits  ◉ voice · speak") {
+		t.Fatalf("expected operation mode + voice · speak badge: %q", withSpeak)
+	}
+
+	sb.Update(Status{
+		VoiceEnabled:     true,
+		VoiceAvailable:   false,
+		VoiceUnavailable: "needs audio Fast model",
+		ModelName:        "claude-sonnet-4",
+	})
+	degraded := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(degraded, "○ voice (needs audio Fast model)") {
+		t.Fatalf("expected degraded voice status badge: %q", degraded)
+	}
+
+	sb.Update(Status{
+		DeskAutonomy:   "assist",
+		VoiceEnabled:   true,
+		VoiceAvailable: true,
+		ModelName:      "gemini-2.5-flash",
+	})
+	deskVoice := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(deskVoice, "⏵ assistant  ◉ voice") {
+		t.Fatalf("expected Desk host status bar to display voice badge alongside autonomy: %q", deskVoice)
+	}
+}
