@@ -20,6 +20,7 @@ type InferenceOptions struct {
 	Model                     ai.Model
 	Request                   *ai.Request
 	Append                    []ai.Message
+	Route                     *RouteMeta
 }
 
 // Inference is an immutable handle to one committed local model call.
@@ -65,7 +66,8 @@ func (s *Session) StartInference(ctx context.Context, opts InferenceOptions) (*I
 			CacheRetention: r.CacheRetention, Schema: r.Schema, SamplingParams: r.SamplingParams,
 		}
 		start := InferenceStartPayload{Purpose: opts.Purpose, TurnID: opts.TurnID,
-			Request: EventConfig{Provider: &opts.Provider, Model: &model, GenerationOptions: generation}}
+			Request: EventConfig{Provider: &opts.Provider, Model: &model, GenerationOptions: generation},
+			Route:   opts.Route.clone()}
 		expected := conversationRequest(p, opts.Append)
 		if r.System == expected.System && sameJSON(r.Messages, expected.Messages) && sameJSON(r.Tools, expected.Tools) {
 			start.Input.Conversation = &ConversationInput{Append: opts.Append}

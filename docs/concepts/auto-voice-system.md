@@ -123,12 +123,16 @@ chords during voice input:
 - **`INTERRUPT`**: hard barge-in—cancel the running turn and restart immediately
   on explicit stop or direction changes.
 
-### 5. Adaptive Escalation & Routing Stats
+### 5. Adaptive Escalation & Routing Observability
 Consecutive failing turns (`>= 2`) or recent `STEER`/`INTERRUPT` signals nudge
 Auto routing to escalate—preferring a higher thinking effort on the **same
 model** first so System 2's warm Prompt Cache stays intact. Clean completed turns
 clear those signals, and `/models → Auto` surfaces compact session routing stats
-(`fast` / `sticky` / `escalated`).
+(`fast` / `sticky` / `escalated`). Every routed `turn` and `fast` inference also
+records native `route` metadata (`name`, `reason`, `tier`) in `events.jsonl`,
+which `san inspector` renders in its **Auto routing** panel (System 1 directive
+mix, latency avg/p95, System 2 sticky/escalation counts, Prompt Cache read
+ratio, per-model/effort usage, and clickable routing trace).
 
 ### 6. Proactive Spoken Briefs (`/voice speak on`) & `san desk` Supervision
 When OS speech output is opted in (`/voice speak on`, silent by default with

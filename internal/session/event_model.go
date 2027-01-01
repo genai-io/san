@@ -245,6 +245,20 @@ type InferenceInput struct {
 	Conversation *ConversationInput `json:"conversation,omitempty"`
 	Standalone   string             `json:"standalone,omitempty"`
 }
+type RouteMeta struct {
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Tier   int    `json:"tier,omitempty"`
+}
+
+func (r *RouteMeta) clone() *RouteMeta {
+	if r == nil || (r.Name == "" && r.Reason == "" && r.Tier == 0) {
+		return nil
+	}
+	cp := *r
+	return &cp
+}
+
 type InferenceStartPayload struct {
 	Purpose            string         `json:"purpose"`
 	TurnID             string         `json:"turn_id,omitempty"`
@@ -252,6 +266,7 @@ type InferenceStartPayload struct {
 	Input              InferenceInput `json:"input"`
 	InstructionsDigest string         `json:"instructions_digest,omitempty"`
 	ToolsetDigest      string         `json:"toolset_digest,omitempty"`
+	Route              *RouteMeta     `json:"route,omitempty"`
 }
 type EventError struct {
 	Message   string `json:"message"`

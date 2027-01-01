@@ -141,7 +141,7 @@
                               [主机上的 San 运行时]
   ```
 
-- [会话检查器](packages/inspector.md) —— 直接读原始运行记录，不另存一份调试历史。`san inspector` 在本机回环地址提供只读网页，从原生存储回放已提交事件、重建推理请求，并通过 SSE 推送新批次。
+- [会话检查器](packages/inspector.md) —— 直接读原始运行记录，不另存一份调试历史。`san inspector` 在本机回环地址提供只读网页，从原生存储回放已提交事件、重建推理请求，并提供 **Auto routing** 视图汇总 System 1 指令分布、延迟、System 2 粘滞/升档原因与 Prompt Cache 命中率，通过 SSE 推送新批次。
 
   `原生事件存储 -> 回放与 SSE -> 本机浏览器`
 

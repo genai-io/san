@@ -26,6 +26,7 @@ type Recorder struct {
 	mu            sync.Mutex
 	session       *Session
 	provider      string
+	route         *RouteMeta
 	err           error
 	turnID        string
 	current       *Inference
@@ -45,6 +46,17 @@ type recordedTool struct {
 
 func NewRecorder(s *Session, provider string) *Recorder {
 	return &Recorder{session: s, provider: provider, admitted: map[string]time.Time{}, ended: map[string]recordedTool{}}
+}
+
+// SetRoute updates the Auto routing metadata attached to subsequent turn
+// inference.start records. Pass nil to clear when leaving Auto routing.
+func (r *Recorder) SetRoute(route *RouteMeta) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.route = route.clone()
+	r.mu.Unlock()
 }
 
 // NoteUserInput distinguishes a person's submitted prompt from other native user-role messages.
@@ -110,7 +122,7 @@ func (r *Recorder) InferenceAdmission(ctx context.Context, c sdkagent.InferenceA
 		provider = string(c.Model.API)
 	}
 	inference, err := r.session.StartInference(ctx, InferenceOptions{Purpose: PurposeTurn, TurnID: r.turnID,
-		Provider: provider, Model: c.Model, Request: c.Request})
+		Provider: provider, Model: c.Model, Request: c.Request, Route: r.route})
 	if err != nil {
 		return r.remember(err)
 	}

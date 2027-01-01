@@ -329,6 +329,17 @@ func (s *Runtime) SetThinkingEffort(effort string) {
 	}
 }
 
+// SetRoute updates the Auto routing metadata recorded on subsequent turn
+// inferences without restarting the agent.
+func (s *Runtime) SetRoute(route *session.RouteMeta) {
+	s.mu.RLock()
+	run := s.run
+	s.mu.RUnlock()
+	if run != nil && run.recorder != nil {
+		run.recorder.SetRoute(route)
+	}
+}
+
 // Cancel cancels only the current turn, keeping the runtime active for later input.
 // It returns without waiting for execution or the event consumer. The receipt stays
 // bound to the captured turn across runtime replacement; nil means no runtime or

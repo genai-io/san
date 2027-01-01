@@ -875,6 +875,57 @@ aside {
 .diff-add { color: #96cea1; }
 .diff-remove { color: #ec9a96; }
 
+.routing-list {
+  list-style: none;
+  margin: 0.4rem 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+.routing-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0.32rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--ink-2);
+  font: 0.8rem/1.4 var(--font-mono);
+}
+.routing-model-name { color: var(--bone); overflow-wrap: anywhere; }
+.routing-model-meta { color: var(--bone-2); white-space: nowrap; }
+.routing-trace-row {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ink-2);
+  color: var(--bone);
+  font: 0.78rem/1.4 var(--font-mono);
+  text-align: start;
+  cursor: pointer;
+}
+.routing-trace-row:hover { border-color: var(--rule); background: var(--ink-3); }
+.routing-trace-row:focus-visible { outline: 1px solid var(--amber); outline-offset: -1px; }
+.routing-badge {
+  flex-shrink: 0;
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.routing-badge.is-s1 { background: rgba(150, 206, 161, 0.16); color: #96cea1; }
+.routing-badge.is-s2 { background: rgba(232, 178, 92, 0.16); color: var(--amber); }
+.routing-trace-model { flex-shrink: 0; color: var(--bone); white-space: nowrap; }
+.routing-trace-detail { color: var(--bone-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routing-trace-detail.failed { color: #ec9a96; }
+.routing-trace-meta { flex-shrink: 0; color: var(--bone-3); white-space: nowrap; }
+
 .section-header {
   margin: 1rem 0 0.6rem;
   padding-bottom: 0.3rem;

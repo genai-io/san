@@ -822,6 +822,7 @@ func (h *Host) deliverInboundTurnContent(content string) {
 		h.streaming = true
 		h.autoFast.startMainTurn()
 		h.view.Wait.Start("")
+		h.runtime.SetRoute(h.backgroundTurnRouteMeta())
 		h.refreshTracker()
 		h.syncDeskState()
 	}

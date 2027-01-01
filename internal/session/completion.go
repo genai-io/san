@@ -76,6 +76,7 @@ type Completion struct {
 	session     *Session
 	purpose     string
 	append      []ai.Message
+	route       *RouteMeta
 	current     *Inference
 	response    *ai.Response
 	callErr     error
@@ -96,6 +97,17 @@ func (s *Session) Completion(purpose string, extra ...ai.Message) *Completion {
 		appended[i].Content = appended[i].Content.Clone()
 	}
 	return &Completion{session: s, purpose: purpose, append: appended}
+}
+
+// SetRoute attaches optional Auto routing metadata to this completion's
+// inference.start record. Safe to call on a nil Completion.
+func (c *Completion) SetRoute(route *RouteMeta) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.route = route.clone()
+	c.mu.Unlock()
 }
 
 // Admission is supplied per call, never installed as mutable provider state.
@@ -134,7 +146,7 @@ func (c *Completion) admit(ctx context.Context, provider string, model ai.Model,
 		return nil, err
 	}
 	inference, err := c.session.StartInference(ctx, InferenceOptions{Purpose: c.purpose,
-		Provider: provider, Model: model, Request: request, Append: c.append})
+		Provider: provider, Model: model, Request: request, Append: c.append, Route: c.route})
 	if err != nil {
 		c.err = err
 		c.session.inflight.remove(c)

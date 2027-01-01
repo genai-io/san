@@ -155,3 +155,116 @@ func TestInferenceConcurrentStarts(t *testing.T) {
 		t.Fatal(len(seen))
 	}
 }
+
+func TestInferenceRouteMetadataPersistenceAndValidation(t *testing.T) {
+	store := cleanStore(t)
+	s := createTyped(t, store, CreateOptions{ID: "route-meta"})
+	ctx := context.Background()
+
+	// Valid RouteMeta persists on StartInference and replays cleanly.
+	h, err := s.StartInference(ctx, InferenceOptions{
+		Purpose:  PurposeTurn,
+		TurnID:   "t1",
+		Provider: "google",
+		Model:    ai.Model{ID: "gemini-2.5-pro"},
+		Request:  &ai.Request{System: "sys"},
+		Route:    &RouteMeta{Name: "auto", Reason: "escalate:errors", Tier: 2},
+	})
+	if err != nil {
+		t.Fatalf("StartInference(route): %v", err)
+	}
+	if err := h.Finish(ctx, &ai.Response{StopReason: ai.StopReason("end_turn")}, nil); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+
+	// Completion.SetRoute attaches RouteMeta on utility fast completions.
+	comp := s.Completion(PurposeFast)
+	comp.SetRoute(&RouteMeta{Name: "auto", Reason: "fast-idle"})
+	finish, err := comp.Admission()(ctx, "alibaba", ai.Model{ID: "qwen3-omni-flash"}, &ai.Request{System: "fast"})
+	if err != nil {
+		t.Fatalf("Completion admit: %v", err)
+	}
+	if err := finish(ctx, &ai.Response{Content: ai.TextContent("REPLY\nQuick answer."), StopReason: ai.StopReason("end_turn")}, nil); err != nil {
+		t.Fatalf("Completion finish: %v", err)
+	}
+	if err := comp.Close(); err != nil {
+		t.Fatalf("Completion close: %v", err)
+	}
+
+	p, err := store.Read(ctx, "route-meta")
+	if err != nil {
+		t.Fatalf("store.Read: %v", err)
+	}
+	var gotTurn, gotFast *RouteMeta
+	for _, ev := range p.Events() {
+		start, ok := ev.Payload.(*InferenceStartPayload)
+		if !ok {
+			continue
+		}
+		if start.Purpose == PurposeTurn {
+			gotTurn = start.Route
+		}
+		if start.Purpose == PurposeFast {
+			gotFast = start.Route
+		}
+	}
+	if gotTurn == nil || gotTurn.Name != "auto" || gotTurn.Reason != "escalate:errors" || gotTurn.Tier != 2 {
+		t.Fatalf("turn RouteMeta = %+v", gotTurn)
+	}
+	if gotFast == nil || gotFast.Name != "auto" || gotFast.Reason != "fast-idle" {
+		t.Fatalf("fast RouteMeta = %+v", gotFast)
+	}
+
+	// Invalid RouteMeta (negative tier, empty name+reason, or oversized strings) fails validation.
+	prov, mod := "google", "gemini-2.5-pro"
+	badCases := []*RouteMeta{
+		{Tier: -1, Name: "auto"},
+		{},
+		{Name: strings.Repeat("a", 129)},
+		{Reason: strings.Repeat("r", maxReason+1)},
+	}
+	for _, bad := range badCases {
+		err := p.validateInferenceStart(InferenceStartPayload{
+			Purpose: PurposeFast,
+			Request: EventConfig{Provider: &prov, Model: &mod},
+			Input:   InferenceInput{Standalone: strings.Repeat("a", 64)},
+			Route:   bad,
+		})
+		if err == nil {
+			t.Fatalf("expected validation error for bad RouteMeta %+v", bad)
+		}
+	}
+
+	// cloneEvent deep-copies InferenceStartPayload.Route so mutating returned events
+	// never mutates the projection's internal copy.
+	cloned := cloneEvent(p.Events()[1])
+	cloned.Payload.(*InferenceStartPayload).Route.Reason = "mutated"
+	if got := p.Events()[1].Payload.(*InferenceStartPayload).Route.Reason; got != "escalate:errors" {
+		t.Fatalf("cloneEvent shared Route pointer: projection reason = %q", got)
+	}
+
+	// Recorder.SetRoute updates and clears route metadata safely (including nil receiver).
+	var nilRec *Recorder
+	nilRec.SetRoute(&RouteMeta{Name: "auto"})
+	rec := NewRecorder(s, "google")
+	rec.SetRoute(&RouteMeta{Name: "auto", Reason: "sticky 12k", Tier: 1})
+	if rec.route == nil || rec.route.Reason != "sticky 12k" {
+		t.Fatalf("Recorder.SetRoute did not store route: %+v", rec.route)
+	}
+	rec.SetRoute(nil)
+	if rec.route != nil {
+		t.Fatalf("Recorder.SetRoute(nil) did not clear route: %+v", rec.route)
+	}
+
+	// Strict JSON rejects unknown fields inside route while accepting legacy events without route.
+	badJSON := `{"seq":2,"type":"inference.start","v":1,"time":1,"payload":{"purpose":"fast","request":{"provider":"google","model":"m"},"input":{"standalone":"` + strings.Repeat("a", 64) + `"},"route":{"name":"auto","extra":1}}}`
+	var ev Event
+	if err := json.Unmarshal([]byte(badJSON), &ev); err == nil {
+		t.Fatal("expected strict JSON to reject unknown field in route")
+	}
+	legacyJSON := `{"seq":2,"type":"inference.start","v":1,"time":1,"payload":{"purpose":"fast","request":{"provider":"google","model":"m"},"input":{"standalone":"` + strings.Repeat("a", 64) + `"}}}`
+	var legacy Event
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("legacy inference.start without route failed to unmarshal: %v", err)
+	}
+}

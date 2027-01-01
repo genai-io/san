@@ -31,6 +31,9 @@ func (p *BuildParams) prepareRecording() error {
 		provider = p.Provider.Name()
 	}
 	r := session.NewRecorder(p.Recording, provider)
+	if p.Route != nil {
+		r.SetRoute(p.Route)
+	}
 	p.recorder = r
 	observe := p.OnEvent
 	p.OnEvent = func(event core.Event) {

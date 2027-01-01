@@ -115,6 +115,7 @@ type BuildParams struct {
 	// Recording owns native runtime and utility-call records. Application hosts
 	// always bind it; unrecorded embedders and focused tests may leave it nil.
 	Recording *session.Session
+	Route     *session.RouteMeta
 	recorder  *session.Recorder
 	resuming  bool
 

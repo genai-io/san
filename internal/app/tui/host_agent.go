@@ -910,6 +910,7 @@ func (h *Host) deliverMainMail(owner *session.Session, msg mail.Message) {
 		h.streaming = true
 		h.autoFast.startMainTurn()
 		h.view.Wait.Start("")
+		h.runtime.SetRoute(h.backgroundTurnRouteMeta())
 	}
 	if err := h.runtime.SendInput(pending); err != nil {
 		if !wasStreaming {
