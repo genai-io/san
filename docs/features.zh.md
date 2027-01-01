@@ -95,7 +95,7 @@
 
   `连接与凭据 -> 具体模型或 Auto 池 -> 代理运行时`
 
-- [模型路由（Model routing）](concepts/auto-voice-system.md) —— 采用 **Talker-Reasoner（System 1 / System 2 双系统）** 架构，在 `/models → Auto` 下将 **Fast model（System 1）**（`models.fast`）与 **Reasoning models（System 2）** 推理池（`settings.auto`）及可编辑 `Switch rule` 协同使用，涵盖三种标准能力：**快路径与热缓存路由**（0ms 门控将明确编码/文件/图片请求直通 System 2；简单问题由 Fast 模型 `REPLY`/`CLARIFY` 直出，不修改 System 2 主上下文与热 Prompt Cache，并在下次进入 System 2 时通过末尾 `<system-reminder>` 同步近期问答；连续报错时自动优先升高同模型推理强度并展示会话路由统计）、**运行中纠偏（Mid-turn steering）**（System 2 运行期间将新消息处理为不打断的旁路 `REPLY`，或 `STEER` 排队等待当前工具结束后注入下一步），以及 **中断（Interrupt / barge-in）**（`INTERRUPT` 立即取消当前 turn 并重启）。Fast 模型同时读取限长的内存实时状态快照（运行中工具命令与最新输出尾部、前/后台子代理进度、同仓在线 peer 会话、阻塞中的审批/提问/密码弹窗摘要、最近报错、缓存的 git 分支与变更文件，以及上下文占比与费用），无需唤醒或打断 System 2 即可简短回答进度与状态问题。
+- [模型路由（Model routing）](concepts/auto-voice-system.md) —— 采用 **Talker-Reasoner（System 1 / System 2 双系统）** 架构，在 `/models → Auto` 下将 **Fast model（System 1）**（`models.fast`）与 **Reasoning models（System 2）** 推理池（`settings.auto`）及可编辑 `Switch rule` 协同使用，涵盖三种标准能力：**快路径与热缓存路由**（0ms 门控将明确编码/文件/图片请求直通 System 2；简单问题由 Fast 模型 `REPLY`/`CLARIFY` 直出，不修改 System 2 主上下文与热 Prompt Cache，并在下次进入 System 2 时通过末尾 `<system-reminder>` 同步近期问答；连续报错时自动优先升高同模型推理强度并展示会话路由统计）、**运行中纠偏（Mid-turn steering）**（System 2 运行期间将新消息处理为不打断的旁路 `REPLY`，或 `STEER` 排队等待当前工具结束后注入下一步），以及 **中断（Interrupt / barge-in）**（`INTERRUPT` 立即取消当前 turn 并重启）。Fast 模型同时读取限长的内存实时状态快照（运行中工具命令与最新输出尾部、前/后台子代理进度、同仓在线 peer 会话、`san desk` 注意力队列与最新 worker 汇报、阻塞中的审批/提问/密码弹窗摘要、最近报错、缓存的 git 分支与变更文件，以及上下文占比与费用），无需唤醒或打断 System 2 即可简短回答进度与状态问题。
 
   `输入 -> 0ms 门控或带实时快照的 Fast 模型（REPLY / CLARIFY / DELEGATE / STEER / INTERRUPT）-> Reasoning 模型`
 
@@ -124,7 +124,7 @@
 
   `输入 -> 交互界面或单次运行 -> 打印模式写到标准输出`
 
-- [语音模式（Voice mode）](guides/slash-commands.md) —— 按需开启的 **轻按半双工（Tap-to-Talk / half-duplex）** `/voice` 单页卡片（`Input & Output` + 异步 `Input Device` 选麦），直接基于原生音频模型（`models.fast`：Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）走单跳直出，省去传统多段级联管线（cascade）。开启后状态栏常驻 `◉ voice` 徽章，空输入框内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（空输入）或 `Ctrl+Y`（保留草稿）以 16kHz WAV 录音并显示实时呼吸波形与 `Opening mic…` 开麦提示，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消），单跳完成多模态转写与路由；默认安静文字回复，开启 OS 语音朗读（`Voice output` / `/voice speak on`）后还会在长任务完成（`>= 15s`）、报错或出现审批/提问弹框时由 System 1 主动播报一句话简报，任意按键即刻打断（barge-in）。
+- [语音模式（Voice mode）](guides/slash-commands.md) —— 按需开启的 **轻按半双工（Tap-to-Talk / half-duplex）** `/voice` 单页卡片（`Input & Output` + 异步 `Input Device` 选麦），直接基于原生音频模型（`models.fast`：Gemini API/Vertex AI、阿里云百炼 Qwen-Omni，或支持音频的 Custom OpenAI 兼容端点）走单跳直出，省去传统多段级联管线（cascade）。开启后状态栏常驻 `◉ voice` 徽章，空输入框内联提示 `Tap Space to speak, or type a message…`；轻按 `Space`（空输入）或 `Ctrl+Y`（保留草稿）以 16kHz WAV 录音并显示实时呼吸波形与 `Opening mic…` 开麦提示，再按 `Space`/`Enter` 发送（`Tab` 转文字编辑、`Esc` 取消），单跳完成多模态转写与路由；默认安静文字回复，开启 OS 语音朗读（`Voice output` / `/voice speak on`）后还会在长任务完成（`>= 15s`）、报错、审批/提问弹框及 `san desk` 冲突/熔断/worker 报错时由 System 1 主动播报一句话简报，任意按键即刻打断（barge-in）。
 
   `/voice on -> Space / Ctrl+Y 录音 -> 单跳多模态音频 -> 快答或 Reasoning 轮次`
 

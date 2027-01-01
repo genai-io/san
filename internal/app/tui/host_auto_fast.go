@@ -319,12 +319,49 @@ func (h *Host) finishFastRecording(rec *session.Completion, annotationText strin
 
 func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 	peers := slices.Clone(h.dsk.cachedPeers)
-	if h.isDeskHost() && h.deskMode != nil && len(h.deskMode.members) > 0 {
-		members := make([]desk.Member, 0, len(h.deskMode.members))
-		for _, m := range h.deskMode.members {
-			members = append(members, m)
+	var (
+		deskActive    bool
+		deskPage      string
+		deskAttention []auto.DeskAttentionSummary
+		deskReports   []auto.DeskReportSummary
+	)
+	if h.isDeskHost() && h.deskMode != nil {
+		dm := h.deskMode
+		deskActive = true
+		if h.deskViewingMemberPage() {
+			deskPage = dm.activePage
 		}
-		peers = summarizePeerMembers(members, desk.Member{}, false)
+		for _, it := range dm.attention {
+			if it == nil {
+				continue
+			}
+			deskAttention = append(deskAttention, auto.DeskAttentionSummary{
+				Kind:   attentionKindLabel(it.Kind),
+				Member: it.Member,
+				Title:  it.Title,
+				Detail: it.Detail,
+			})
+			if len(deskAttention) >= 6 {
+				break
+			}
+		}
+		dm.stateMu.RLock()
+		if len(dm.members) > 0 {
+			members := make([]desk.Member, 0, len(dm.members))
+			for _, m := range dm.members {
+				members = append(members, m)
+			}
+			peers = summarizePeerMembers(members, desk.Member{}, false)
+		}
+		for i := len(dm.recentReports) - 1; i >= 0 && len(deskReports) < 3; i-- {
+			rep := dm.recentReports[i]
+			deskReports = append(deskReports, auto.DeskReportSummary{
+				From:    rep.From,
+				Subject: rep.Subject,
+				Body:    rep.Content,
+			})
+		}
+		dm.stateMu.RUnlock()
 	}
 	snap := auto.Snapshot{
 		Busy:              busy,
@@ -338,6 +375,10 @@ func (h *Host) buildFastSnapshot(busy bool) auto.Snapshot {
 		ConsecutiveErrors: h.routeState.ConsecutiveErrors,
 		RecentSteer:       h.routeState.RecentSteer,
 		Peers:             peers,
+		DeskActive:        deskActive,
+		DeskPage:          deskPage,
+		DeskAttention:     deskAttention,
+		DeskReports:       deskReports,
 	}
 	if fastTarget, ok := h.resolveFastTarget(); ok {
 		snap.FastModel = fastTarget.ModelID

@@ -260,21 +260,27 @@ func (h *Host) maybeSpeakProactiveBrief(req auto.BriefRequest) {
 		}
 	case auto.BriefTurnError:
 		// Always eligible regardless of turn duration.
+	case auto.BriefDeskAlert:
+		if strings.TrimSpace(req.AlertSummary) == "" || h.promptActive() {
+			return
+		}
 	default:
 		return
 	}
 
 	h.cancelProactiveBrief()
 	seq := h.autoVoice.briefSeq
-	req.Snapshot = h.buildFastSnapshot(req.Kind == auto.BriefPrompt)
-	if req.Kind == auto.BriefPrompt && req.Snapshot.BlockedPrompt == "" {
-		req.Snapshot.BlockedPrompt = req.PromptSummary
-	}
 
 	briefer := h.resolveVoiceBriefer()
 	if briefer == nil {
+		req.Snapshot.LastError = h.autoFast.lastError
 		h.speakVoiceReply(auto.FallbackBrief(req))
 		return
+	}
+
+	req.Snapshot = h.buildFastSnapshot(h.foregroundBusy())
+	if req.Kind == auto.BriefPrompt && req.Snapshot.BlockedPrompt == "" {
+		req.Snapshot.BlockedPrompt = req.PromptSummary
 	}
 
 	briefCtx, cancel := context.WithCancel(h.sessionBackgroundContext())
@@ -294,6 +300,10 @@ func (h *Host) maybeSpeakProactiveBrief(req auto.BriefRequest) {
 		switch req.Kind {
 		case auto.BriefPrompt:
 			if !h.promptActive() {
+				return
+			}
+		case auto.BriefDeskAlert:
+			if h.promptActive() {
 				return
 			}
 		case auto.BriefTurnDone, auto.BriefTurnError:
@@ -1233,10 +1243,11 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 
 	transcriber := h.voiceTranscriberInstance()
 	fastTarget, hasFastTarget := h.resolveFastTarget()
-	useSingleHop := !fillDraft && !h.routing && hasFastTarget && (h.autoVoice.audioDecider != nil || h.autoVoice.transcriber == nil)
+	useSingleHop := !fillDraft && !h.routing && !h.deskViewingMemberPage() && hasFastTarget && (h.autoVoice.audioDecider != nil || h.autoVoice.transcriber == nil)
 
 	busyAtStop := h.foregroundBusy()
 	startTurnCount := h.routeState.TurnCount
+	pageAtStop := h.currentDeskPage()
 	var (
 		audioDecider auto.AudioDecider
 		snap         auto.Snapshot
@@ -1331,6 +1342,12 @@ func (h *Host) stopAndTranscribeVoice(fillDraft bool) {
 			if fill {
 				closeRec()
 				h.fillComposerWithVoiceTranscript(text)
+				return
+			}
+			if h.currentDeskPage() != pageAtStop {
+				closeRec()
+				h.fillComposerWithVoiceTranscript(text)
+				h.showVoiceStatus("Page switched — voice transcript added to input")
 				return
 			}
 			if useSingleHop && singleHop.Parsed {

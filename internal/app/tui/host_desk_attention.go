@@ -10,6 +10,7 @@ import (
 
 	"github.com/genai-io/san/internal/app/tui/chat"
 	"github.com/genai-io/san/internal/app/tui/overlay"
+	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/setting"
 )
@@ -33,6 +34,147 @@ const (
 
 func (k attentionKind) isInterrupt() bool {
 	return k <= attnError
+}
+
+func attentionKindLabel(k attentionKind) string {
+	switch k {
+	case attnApproval:
+		return "approval"
+	case attnConflict:
+		return "conflict"
+	case attnFuse:
+		return "fuse"
+	case attnError:
+		return "error"
+	case attnWatch:
+		return "watch"
+	case attnBroadcast:
+		return "broadcast"
+	case attnReport:
+		return "report"
+	default:
+		return ""
+	}
+}
+
+func deskAlertSummary(item *attentionItem) string {
+	if item == nil {
+		return ""
+	}
+	title := strings.TrimSpace(item.Title)
+	detail := strings.TrimSpace(item.Detail)
+	member := strings.TrimPrefix(strings.TrimSpace(item.Member), "@")
+	switch item.Kind {
+	case attnConflict:
+		if title != "" {
+			lower := strings.ToLower(title)
+			head := title
+			if !strings.HasPrefix(lower, "file conflict") && !strings.HasPrefix(lower, "file overlap") {
+				head = "File conflict: " + title
+			}
+			if detail != "" && detail != title {
+				return head + " — " + detail
+			}
+			return head
+		}
+		if detail != "" {
+			return "File conflict: " + detail
+		}
+		return "File conflict between worker sessions"
+	case attnFuse:
+		if title != "" {
+			if strings.Contains(strings.ToLower(title), "paused") {
+				return title
+			}
+			return "Desk autonomy paused: " + title
+		}
+		return "Desk autonomy paused by safety fuse"
+	case attnError:
+		msg := detail
+		if msg == "" {
+			msg = title
+		}
+		if member != "" && msg != "" {
+			return fmt.Sprintf("Error on %s: %s", member, msg)
+		}
+		if member != "" {
+			return "Worker " + member + " failed"
+		}
+		if msg != "" {
+			return "Worker error: " + msg
+		}
+		return "A worker session failed"
+	default:
+		if title != "" {
+			return title
+		}
+		return detail
+	}
+}
+
+func (h *Host) deleteAttentionLocked(pred func(*attentionItem) bool) int {
+	dm := h.deskMode
+	if dm == nil {
+		return 0
+	}
+	before := len(dm.attention)
+	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+		if !pred(it) {
+			return false
+		}
+		if it != nil {
+			delete(dm.spokenAlerts, it.Key)
+		}
+		return true
+	})
+	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
+		dm.focusedAttentionKey = ""
+	}
+	return before - len(dm.attention)
+}
+
+func (h *Host) flushPendingDeskAlerts() {
+	dm := h.deskMode
+	if dm == nil || len(dm.pendingAlerts) == 0 {
+		return
+	}
+	batch := dm.pendingAlerts
+	dm.pendingAlerts = nil
+	seen := make(map[string]bool, len(batch))
+	unique := make([]*attentionItem, 0, len(batch))
+	for _, it := range batch {
+		if it == nil || it.Key == "" || seen[it.Key] {
+			continue
+		}
+		seen[it.Key] = true
+		unique = append(unique, it)
+	}
+	if len(unique) == 0 {
+		return
+	}
+	slices.SortStableFunc(unique, func(a, b *attentionItem) int {
+		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			if a.CreatedAt.Before(b.CreatedAt) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.Key, b.Key)
+	})
+	summary := deskAlertSummary(unique[0])
+	if summary == "" {
+		return
+	}
+	if len(unique) > 1 {
+		summary = fmt.Sprintf("%s (+%d more)", summary, len(unique)-1)
+	}
+	h.maybeSpeakProactiveBrief(auto.BriefRequest{
+		Kind:         auto.BriefDeskAlert,
+		AlertSummary: summary,
+	})
 }
 
 type attentionItem struct {
@@ -140,36 +282,46 @@ func (h *Host) enqueueAttention(item *attentionItem) {
 	}
 	dm.attention = append(dm.attention, item)
 	h.sortAttentionLocked()
+	if item.Kind == attnConflict || item.Kind == attnFuse || item.Kind == attnError {
+		if dm.spokenAlerts == nil {
+			dm.spokenAlerts = map[string]bool{}
+		}
+		if !dm.spokenAlerts[item.Key] {
+			dm.spokenAlerts[item.Key] = true
+			if dm.hydrating {
+				return
+			}
+			if dm.batchingAlerts {
+				dm.pendingAlerts = append(dm.pendingAlerts, item)
+				return
+			}
+			if summary := deskAlertSummary(item); summary != "" {
+				h.maybeSpeakProactiveBrief(auto.BriefRequest{
+					Kind:         auto.BriefDeskAlert,
+					AlertSummary: summary,
+				})
+			}
+		}
+	}
 }
 
 func (h *Host) removeAttentionByKey(key string) {
-	dm := h.deskMode
-	if dm == nil || key == "" {
+	if key == "" {
 		return
 	}
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool { return it.Key == key })
-	if dm.focusedAttentionKey == key {
-		dm.focusedAttentionKey = ""
-	}
+	h.deleteAttentionLocked(func(it *attentionItem) bool { return it.Key == key })
 }
 
 func (h *Host) resolveAttentionForMember(member string, kinds ...attentionKind) {
-	dm := h.deskMode
-	if dm == nil || member == "" {
+	if member == "" {
 		return
 	}
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+	h.deleteAttentionLocked(func(it *attentionItem) bool {
 		if it.Member != member {
 			return false
 		}
-		if len(kinds) == 0 {
-			return true
-		}
-		return slices.Contains(kinds, it.Kind)
+		return len(kinds) == 0 || slices.Contains(kinds, it.Kind)
 	})
-	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
-		dm.focusedAttentionKey = ""
-	}
 }
 
 func (h *Host) findAttentionByKey(key string) *attentionItem {
@@ -186,18 +338,7 @@ func (h *Host) findAttentionByKey(key string) *attentionItem {
 }
 
 func (h *Host) clearDeskFuseAttention() {
-	dm := h.deskMode
-	if dm == nil {
-		return
-	}
-	before := len(dm.attention)
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
-		return it.Kind == attnFuse
-	})
-	if dm.focusedAttentionKey != "" && h.findAttentionByKey(dm.focusedAttentionKey) == nil {
-		dm.focusedAttentionKey = ""
-	}
-	if len(dm.attention) != before {
+	if h.deleteAttentionLocked(func(it *attentionItem) bool { return it.Kind == attnFuse }) > 0 {
 		h.syncDeskLanding()
 		h.syncDeskBar()
 	}
@@ -280,7 +421,7 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 			Detail:    detail,
 		})
 	}
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+	h.deleteAttentionLocked(func(it *attentionItem) bool {
 		return it.Kind == attnApproval && !activeApprovalKeys[it.Key]
 	})
 
@@ -302,12 +443,12 @@ func (h *Host) syncAttentionFromPoll(overlaps []desk.FileOverlap, now time.Time)
 			Detail:    fmt.Sprintf("Edited concurrently by %s", strings.Join(ov.Members, ", ")),
 		})
 	}
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+	h.deleteAttentionLocked(func(it *attentionItem) bool {
 		return it.Kind == attnConflict && !activeConflictKeys[it.Key]
 	})
 
 	// 3. Auto-resolve stale member errors & departed members; check recap arrival or timeout.
-	dm.attention = slices.DeleteFunc(dm.attention, func(it *attentionItem) bool {
+	h.deleteAttentionLocked(func(it *attentionItem) bool {
 		if it.Member == "" {
 			return false
 		}

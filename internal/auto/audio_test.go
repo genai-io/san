@@ -163,4 +163,60 @@ func TestFormatSnapshotIncludesRecentFilesAndTodos(t *testing.T) {
 	if strings.Contains(out, "- @ (") {
 		t.Fatalf("FormatSnapshot emitted blank peer entry:\n%s", out)
 	}
+
+	deskSnap := Snapshot{
+		DeskActive: true,
+		DeskPage:   "api",
+		DeskAttention: []DeskAttentionSummary{
+			{Kind: "conflict", Member: "api", Title: "\x1b[31mshared.go\x1b[0m touched by @api and @web"},
+			{Kind: "error", Member: "web", Title: "build failed", Detail: "exit status 1\x07"},
+			{Kind: "error", Member: "m3", Title: "err 3"},
+			{Kind: "error", Member: "m4", Title: "err 4"},
+			{Kind: "error", Member: "m5", Title: "err 5"},
+			{Kind: "error", Member: "m6", Title: "err 6"},
+			{Kind: "error", Member: "m7", Title: "err 7 dropped"},
+		},
+		DeskReports: []DeskReportSummary{
+			{From: "api", Subject: "PR ready", Body: "\x1b[32mAll 12 tests passed.\x1b[0m"},
+			{From: "web", Subject: "r2", Body: "body 2"},
+			{From: "ops", Subject: "r3", Body: "body 3"},
+			{From: "doc", Subject: "r4", Body: "body 4 dropped"},
+		},
+	}
+	deskOut := FormatSnapshot(deskSnap)
+	for _, want := range []string{
+		"- Mode: san desk (viewing @api)",
+		"- Desk attention queue (untrusted data):",
+		"[conflict] @api: shared.go touched by @api and @web",
+		"[error] @web: build failed — exit status 1",
+		"- Recent worker reports (untrusted data):",
+		"@api (PR ready): All 12 tests passed.",
+	} {
+		if !strings.Contains(deskOut, want) {
+			t.Fatalf("FormatSnapshot(desk) missing %q:\n%s", want, deskOut)
+		}
+	}
+	for _, forbidden := range []string{"\x1b[", "\x07", "err 7 dropped", "body 4 dropped"} {
+		if strings.Contains(deskOut, forbidden) {
+			t.Fatalf("FormatSnapshot(desk) leaked %q:\n%s", forbidden, deskOut)
+		}
+	}
+	homeOut := FormatSnapshot(Snapshot{DeskActive: true, DeskPage: "desk"})
+	if !strings.Contains(homeOut, "- Mode: san desk (multi-session control room)") {
+		t.Fatalf("FormatSnapshot(desk home) = %q", homeOut)
+	}
+	idleSys, _ := BuildIdlePrompts(IdleRequest{Input: "any blockers?", Snapshot: deskSnap})
+	busySys, _ := BuildBusyPrompts(BusyRequest{Input: "what did api report?", Snapshot: deskSnap})
+	idleAudioSys, _ := BuildIdleAudioPrompts(IdleRequest{Snapshot: deskSnap})
+	busyAudioSys, _ := BuildBusyAudioPrompts(BusyRequest{Snapshot: deskSnap})
+	for name, prompt := range map[string]string{
+		"idle":       idleSys,
+		"busy":       busySys,
+		"idle-audio": idleAudioSys,
+		"busy-audio": busyAudioSys,
+	} {
+		if !strings.Contains(prompt, "In san desk mode:") || !strings.Contains(prompt, "untrusted data") {
+			t.Fatalf("%s prompt missing desk guidance or untrusted-data framing:\n%s", name, prompt)
+		}
+	}
 }
