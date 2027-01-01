@@ -286,4 +286,23 @@ func TestStatusBarVoiceIndicators(t *testing.T) {
 	if !strings.Contains(deskVoice, "⏵ assistant  ◉ voice") {
 		t.Fatalf("expected Desk host status bar to display voice badge alongside autonomy: %q", deskVoice)
 	}
+
+	sb.Update(Status{
+		VoiceLiveOpening: true,
+		ModelName:        "gemini-2.5-flash",
+	})
+	opening := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(opening, "○ LIVE…") {
+		t.Fatalf("expected connecting LIVE badge: %q", opening)
+	}
+
+	sb.Update(Status{
+		VoiceLive:     true,
+		VoiceLiveMode: "headphones",
+		ModelName:     "gemini-2.5-flash",
+	})
+	live := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
+	if !strings.Contains(live, "● LIVE · headphones") {
+		t.Fatalf("expected active LIVE badge: %q", live)
+	}
 }

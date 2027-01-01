@@ -12,6 +12,8 @@ github.com/clipperhouse/displaywidth v0.11.0 h1:lBc6kY44VFw+TDx4I8opi/EtL9m20WSE
 github.com/clipperhouse/displaywidth v0.11.0/go.mod h1:bkrFNkf81G8HyVqmKGxsPufD3JhNl3dSqnGhOoSD/o0=
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
+github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
+github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
@@ -19,8 +21,8 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/fastschema/qjs v0.0.9 h1:mullBbzVJ674sfZ+HldfpzaHOSih8KUOvoyPtU34YI0=
 github.com/fastschema/qjs v0.0.9/go.mod h1:bbg36wxXnx8g0FdKIe5+nCubrQvHa7XEVWqUptjHt/A=
-github.com/genai-io/sdk-go v0.9.3-0.20261230133504-8b6936809ca1 h1:wcoO4p5ycRl5AcDupC+GvK0E/e8DZ7uhWQe4mnZ+X6Y=
-github.com/genai-io/sdk-go v0.9.3-0.20261230133504-8b6936809ca1/go.mod h1:3I/9RFgFUOIRm1znm3KB9mZ6080ggeAmzOTdRiXUNsY=
+github.com/genai-io/sdk-go v0.9.3-0.20270101232002-1d7b78a6d93f h1:SIraZhP5yLGkuXS/PZjoECPQhFeLGiTC5zSWP0EDRAQ=
+github.com/genai-io/sdk-go v0.9.3-0.20270101232002-1d7b78a6d93f/go.mod h1:8Cs0x/pWvBxNcD04pVvC9t/GRmSO/C7l2ySDU2FfwtA=
 github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e h1:99oy0e0uRtp76lro7Y7d8fFzhjHdM0347B9DR4Cuyws=
 github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e/go.mod h1:P7B0XPlEpRzbBbbQbwpN+z/pIX0mrpuDTas7Yq45t3k=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=

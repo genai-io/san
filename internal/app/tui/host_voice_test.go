@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,12 +18,15 @@ import (
 	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/infra/filecache"
+	"github.com/genai-io/san/internal/infra/secret"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
 	"github.com/genai-io/san/internal/todo"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
 	"github.com/genai-io/san/internal/voice"
+	"github.com/genai-io/sdk-go/pkg/ai"
+	"github.com/genai-io/sdk-go/pkg/realtime"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -1570,4 +1574,286 @@ type stubVoiceTranscriberFunc struct {
 
 func (f *stubVoiceTranscriberFunc) Transcribe(ctx context.Context, audio []byte, mime string) (string, string, error) {
 	return f.fn(ctx, audio, mime)
+}
+
+type stubDuplexAudio struct {
+	in  voice.InputStream
+	out voice.OutputStream
+}
+
+func (d *stubDuplexAudio) OpenInput(context.Context) (voice.InputStream, error) {
+	return d.in, nil
+}
+func (d *stubDuplexAudio) OpenOutput(context.Context, int) (voice.OutputStream, error) {
+	return d.out, nil
+}
+func (d *stubDuplexAudio) Available() bool     { return true }
+func (d *stubDuplexAudio) BackendName() string { return "stub-duplex" }
+
+type stubHostRealtimeInput struct {
+	ch chan []byte
+}
+
+func (i *stubHostRealtimeInput) ReadFrame(ctx context.Context) ([]byte, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case b, ok := <-i.ch:
+		if !ok {
+			return nil, context.Canceled
+		}
+		return b, nil
+	}
+}
+func (i *stubHostRealtimeInput) ReadLevel() voice.LevelSample {
+	return voice.LevelSample{Level: 0.25, Sampled: true}
+}
+func (i *stubHostRealtimeInput) Close() error { return nil }
+
+type stubHostRealtimeOutput struct {
+	mu      sync.Mutex
+	active  bool
+	flushed int
+	writeCh chan struct{}
+}
+
+func (o *stubHostRealtimeOutput) WritePCM([]byte) error {
+	o.mu.Lock()
+	o.active = true
+	o.mu.Unlock()
+	if o.writeCh != nil {
+		select {
+		case o.writeCh <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+func (o *stubHostRealtimeOutput) Flush() error {
+	o.mu.Lock()
+	o.flushed++
+	o.active = false
+	o.mu.Unlock()
+	return nil
+}
+func (o *stubHostRealtimeOutput) Active() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.active
+}
+func (o *stubHostRealtimeOutput) Close() error { return nil }
+
+type stubHostRealtimeSession struct {
+	mu         sync.Mutex
+	events     chan auto.RealtimeEvent
+	texts      []string
+	interrupts int
+	toolCh     chan string
+	closed     bool
+}
+
+func (s *stubHostRealtimeSession) SendAudio(context.Context, []byte) error { return nil }
+func (s *stubHostRealtimeSession) SendText(_ context.Context, text string) error {
+	s.mu.Lock()
+	s.texts = append(s.texts, text)
+	s.mu.Unlock()
+	return nil
+}
+func (s *stubHostRealtimeSession) SendToolResult(_ context.Context, callID, _ string, _ map[string]any) error {
+	s.toolCh <- callID
+	return nil
+}
+func (s *stubHostRealtimeSession) Interrupt(context.Context) error {
+	s.mu.Lock()
+	s.interrupts++
+	s.mu.Unlock()
+	return nil
+}
+func (s *stubHostRealtimeSession) Events() <-chan auto.RealtimeEvent { return s.events }
+func (s *stubHostRealtimeSession) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		close(s.events)
+	}
+	return nil
+}
+
+func TestHostRealtimeVoiceLifecycleAndBargeIn(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	out := &stubHostRealtimeOutput{writeCh: make(chan struct{}, 2)}
+	h.autoVoice.duplex = &stubDuplexAudio{
+		in:  &stubHostRealtimeInput{ch: make(chan []byte, 2)},
+		out: out,
+	}
+
+	// Default opener fails cleanly when no Google/Vertex credentials are configured.
+	secret.ResetDefault()
+	t.Cleanup(secret.ResetDefault)
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	t.Setenv("GCE_METADATA_HOST", "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", t.TempDir()+"/missing.json")
+	h.handleVoiceCommand("live on")
+	if h.realtimeVoiceActive() {
+		t.Fatal("expected realtime inactive when credentials are missing")
+	}
+
+	// Stopping while connecting clears realtimeOpening and refreshes status cleanly.
+	h.autoVoice.realtimeOpening = true
+	h.stopRealtimeVoice()
+	if h.autoVoice.realtimeOpening {
+		t.Fatal("expected realtimeOpening cleared on stopRealtimeVoice")
+	}
+
+	sess := &stubHostRealtimeSession{
+		events: make(chan auto.RealtimeEvent, 8),
+		toolCh: make(chan string, 4),
+	}
+	var gotTools int
+	h.autoVoice.realtimeOpener = func(_ context.Context, _ string, tools []ai.Schema) (auto.RealtimeSession, error) {
+		gotTools = len(tools)
+		return sess, nil
+	}
+
+	h.handleVoiceCommand("live on")
+	if !h.realtimeVoiceActive() || gotTools != 4 {
+		t.Fatalf("expected realtime active with 4 tools: active=%v tools=%d", h.realtimeVoiceActive(), gotTools)
+	}
+
+	// Updating echo guard mid-session updates the active EchoGuardedInput live.
+	h.handleVoiceCommand("live headphones")
+	if h.autoVoice.echoMode != voice.EchoGuardHeadphones {
+		t.Fatalf("expected EchoGuardHeadphones, got %v", h.autoVoice.echoMode)
+	}
+
+	// Proactive brief injects into live session even when OS speak is off.
+	h.maybeSpeakProactiveBrief(auto.BriefRequest{
+		Kind:        auto.BriefTurnError,
+		ErrorDetail: "build failed",
+	})
+	sess.mu.Lock()
+	gotTexts := append([]string(nil), sess.texts...)
+	sess.mu.Unlock()
+	if len(gotTexts) != 1 || !strings.Contains(gotTexts[0], "[system update]") {
+		t.Fatalf("expected proactive brief injected into realtime session, got %v", gotTexts)
+	}
+
+	// Keypress when assistant is silent does NOT send spurious WebSocket interrupts.
+	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'a'})
+	sess.mu.Lock()
+	silentInterrupts := sess.interrupts
+	sess.mu.Unlock()
+	if silentInterrupts != 0 {
+		t.Fatalf("expected 0 interrupts when silent, got %d", silentInterrupts)
+	}
+
+	// Once assistant audio is playing, keypress triggers barge-in interrupt & flush.
+	sess.events <- auto.RealtimeEvent{Type: auto.RealtimeEventAssistantAudio, Audio: []byte{1, 2, 3, 4}}
+	select {
+	case <-out.writeCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for assistant audio")
+	}
+	h.handleGlobalKey(term.KeyEvent{Code: term.KeyRune, Rune: 'b'})
+	sess.mu.Lock()
+	gotInterrupts := sess.interrupts
+	sess.mu.Unlock()
+	out.mu.Lock()
+	gotFlushes := out.flushed
+	out.mu.Unlock()
+	if gotInterrupts != 1 || gotFlushes == 0 {
+		t.Fatalf("expected barge-in interrupt & flush while speaking: interrupts=%d flushes=%d", gotInterrupts, gotFlushes)
+	}
+
+	// /voice stop stops the active live session cleanly.
+	h.handleVoiceCommand("stop")
+	if h.realtimeVoiceActive() {
+		t.Fatal("expected realtime stopped after /voice stop")
+	}
+}
+
+type fakeSDKRealtimeSession struct {
+	events       chan realtime.Event
+	sentText     string
+	sentEndTurn  bool
+	toolID       string
+	toolName     string
+	toolResponse map[string]any
+	closed       bool
+}
+
+func (f *fakeSDKRealtimeSession) SendAudio(context.Context, []byte) error { return nil }
+func (f *fakeSDKRealtimeSession) SendText(_ context.Context, text string, endOfTurn bool) error {
+	f.sentText = text
+	f.sentEndTurn = endOfTurn
+	return nil
+}
+func (f *fakeSDKRealtimeSession) SendToolResult(_ context.Context, callID, name string, result map[string]any) error {
+	f.toolID = callID
+	f.toolName = name
+	f.toolResponse = result
+	return nil
+}
+func (f *fakeSDKRealtimeSession) Interrupt(context.Context) error { return nil }
+func (f *fakeSDKRealtimeSession) Events() <-chan realtime.Event   { return f.events }
+func (f *fakeSDKRealtimeSession) Close() error {
+	if !f.closed {
+		f.closed = true
+		close(f.events)
+	}
+	return nil
+}
+
+func TestSDKRealtimeAdapterTranslatesEventsAndToolResults(t *testing.T) {
+	sdkSess := &fakeSDKRealtimeSession{events: make(chan realtime.Event, 8)}
+	adapter := newSDKRealtimeAdapter(sdkSess)
+
+	sdkSess.events <- realtime.Event{Type: realtime.EventUserTranscript, Text: "hello"}
+	sdkSess.events <- realtime.Event{Type: realtime.EventAssistantAudio, Audio: []byte{7, 8}}
+	sdkSess.events <- realtime.Event{Type: realtime.EventToolCall, ToolCall: &realtime.ToolCall{
+		ID:   "c1",
+		Name: auto.RealtimeToolDelegate,
+		Args: map[string]any{"instruction": "run tests"},
+	}}
+	sdkSess.events <- realtime.Event{Type: realtime.EventSessionResumption, ResumptionHandle: "h1", Resumable: true}
+	sdkSess.events <- realtime.Event{Type: realtime.EventInterrupted}
+
+	if err := adapter.SendText(context.Background(), "update"); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+	if err := adapter.SendToolResult(context.Background(), "c1", auto.RealtimeToolDelegate, map[string]any{"status": "ok"}); err != nil {
+		t.Fatalf("SendToolResult: %v", err)
+	}
+	if sdkSess.sentText != "update" || !sdkSess.sentEndTurn {
+		t.Fatalf("unexpected SendText forwarding: text=%q end=%v", sdkSess.sentText, sdkSess.sentEndTurn)
+	}
+	if sdkSess.toolID != "c1" || sdkSess.toolName != auto.RealtimeToolDelegate {
+		t.Fatalf("unexpected SendToolResult forwarding: id=%q name=%q", sdkSess.toolID, sdkSess.toolName)
+	}
+
+	var got []auto.RealtimeEventType
+	for range 4 {
+		ev := <-adapter.Events()
+		got = append(got, ev.Type)
+	}
+	want := []auto.RealtimeEventType{
+		auto.RealtimeEventUserTranscript,
+		auto.RealtimeEventAssistantAudio,
+		auto.RealtimeEventToolCall,
+		auto.RealtimeEventInterrupted,
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("events[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+	if err := adapter.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := adapter.Close(); err != nil {
+		t.Fatalf("double Close: %v", err)
+	}
 }

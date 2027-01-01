@@ -1366,6 +1366,9 @@ func (h *Host) refreshStatus() {
 		VoiceAvailable:      voiceAvail,
 		VoiceSpeak:          h.voiceSpeakEnabled(),
 		VoiceUnavailable:    voiceUnavailable,
+		VoiceLive:           h.autoVoice.realtimeBridge != nil,
+		VoiceLiveOpening:    h.autoVoice.realtimeOpening,
+		VoiceLiveMode:       h.realtimeVoiceModeLabel(),
 	})
 }
 
