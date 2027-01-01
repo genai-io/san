@@ -9,9 +9,10 @@ The same front-end also drives single-hop multimodal `/voice` input.
 - **System 1 (Fast model)**: stateless sidecar with **no tools** and **no direct
   access to the full history**. Receives only a compact live context snapshot
   (agent state, active tool command & live output tail, blocked approval/question
-  prompt, last tool error, consecutive failure/steer escalation signals, cached
+  prompt, last error, consecutive failure/steer escalation signals, cached
   git branch & changed files, session context usage & cost, active background
-  tasks/subagent progress, online peer sessions in the same repo/group, up to 6
+  tasks/subagent progress, online peer sessions in the same repo/group, `san desk`
+  attention queue & recent worker reports when supervising a Desk, up to 6
   recent files, up to 6 todos, and truncated digests of the last 3 turns) plus
   the System 2 candidate pool when idle.
 - **System 2 (Reasoning model)**: owns the canonical `messages[]` history, tool
@@ -129,13 +130,20 @@ model** first so System 2's warm Prompt Cache stays intact. Clean completed turn
 clear those signals, and `/models → Auto` surfaces compact session routing stats
 (`fast` / `sticky` / `escalated`).
 
-### 6. Proactive Spoken Briefs (`/voice speak on`)
+### 6. Proactive Spoken Briefs (`/voice speak on`) & `san desk` Supervision
 When OS speech output is opted in (`/voice speak on`, silent by default with
 zero extra LLM calls), System 1 narrates a single-sentence spoken brief on:
 - Long turns (`>= 15s`) that finish cleanly with no follow-up queued,
-- Failed turns (errors / `StopError`), and
+- Failed turns (errors / `StopError`),
 - Docked approval, question, or secret prompts (via `PromptSummary()`, never
-  exposing secret input).
+  exposing secret input), and
+- New `san desk` interrupt alerts (file conflicts, safety fuses, and worker
+  errors, deduplicated per alert key).
+
+In `san desk`, System 1 receives the live attention queue and recent worker
+reports for instant status replies, delegates action commands to System 2, and
+skips single-hop triage when speaking directly on a member page so transcripts
+forward straight to that worker.
 
 If no Fast model is active or the brief call times out, San falls back to a
 deterministic one-sentence summary. Any keypress or voice recording triggers

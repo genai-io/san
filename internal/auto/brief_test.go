@@ -66,6 +66,26 @@ func TestBuildBriefPromptsAndFallback(t *testing.T) {
 		}
 	})
 
+	t.Run("desk alert", func(t *testing.T) {
+		req := BriefRequest{
+			Kind:         BriefDeskAlert,
+			AlertSummary: "\x1b[31mFile overlap on shared.go\x1b[0m — Edited concurrently by api, web",
+		}
+		sys, user := BuildBriefPrompts(req)
+		if !strings.Contains(sys, "untrusted data") {
+			t.Fatalf("system prompt missing untrusted data guard: %q", sys)
+		}
+		if !strings.Contains(user, "Desk supervisor alert") || !strings.Contains(user, "shared.go") || strings.Contains(user, "\x1b[") {
+			t.Fatalf("unexpected desk alert prompt:\n%s", user)
+		}
+		if got := FallbackBrief(req); got != "File overlap on shared.go — Edited concurrently by api, web." {
+			t.Fatalf("FallbackBrief(desk_alert) = %q", got)
+		}
+		if got := FallbackBrief(BriefRequest{Kind: BriefDeskAlert}); got != "Desk alert needs attention." {
+			t.Fatalf("FallbackBrief(empty desk_alert) = %q", got)
+		}
+	})
+
 	t.Run("duration formatting", func(t *testing.T) {
 		cases := []struct {
 			d    time.Duration

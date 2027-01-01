@@ -25,6 +25,19 @@ type PeerSummary struct {
 	Detail string
 }
 
+type DeskAttentionSummary struct {
+	Kind   string
+	Member string
+	Title  string
+	Detail string
+}
+
+type DeskReportSummary struct {
+	From    string
+	Subject string
+	Body    string
+}
+
 type TaskSummary struct {
 	ID          string
 	Kind        string
@@ -58,6 +71,10 @@ type Snapshot struct {
 	SessionCost       string
 	ActiveTasks       []TaskSummary
 	Peers             []PeerSummary
+	DeskActive        bool
+	DeskPage          string
+	DeskAttention     []DeskAttentionSummary
+	DeskReports       []DeskReportSummary
 	RecentFiles       []string
 	Todos             []TodoSummary
 	RecentTurns       []TurnDigest

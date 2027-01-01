@@ -15,6 +15,7 @@ import (
 	"github.com/genai-io/san/internal/auto"
 	"github.com/genai-io/san/internal/command"
 	"github.com/genai-io/san/internal/core"
+	"github.com/genai-io/san/internal/desk"
 	"github.com/genai-io/san/internal/infra/filecache"
 	"github.com/genai-io/san/internal/llm"
 	"github.com/genai-io/san/internal/setting"
@@ -1382,4 +1383,191 @@ func TestHostProactiveVoiceBriefsAndBargeIn(t *testing.T) {
 	if len(sp.spoken) != 9 || sp.spoken[8] != "Direct fast answer." {
 		t.Fatalf("expected direct voice reply spoken, got spoken=%v", sp.spoken)
 	}
+}
+
+func TestHostDeskSystem1SnapshotAlertsAndMemberVoiceFastPath(t *testing.T) {
+	t.Setenv("SAN_HOME", t.TempDir())
+	h := newFastTestHost(t, &stubFastBackend{})
+	h.runOpts.DeskMode = setting.DeskModeHost
+	sp := &stubVoiceSpeaker{avail: true}
+	h.autoVoice.speaker = sp
+
+	h.deskMode = &deskHostState{
+		activePage:   "api",
+		spokenAlerts: map[string]bool{},
+		members: map[string]desk.Member{
+			"api": {
+				Name:          "api",
+				State:         desk.Working,
+				Branch:        "feat/api",
+				StatusText:    "go test ./...",
+				Transport:     desk.TransportTerminal,
+				Terminal:      &desk.TerminalRef{Backend: "rex", PaneID: "p1"},
+				TerminalAlive: true,
+			},
+		},
+		recentReports: []desk.Message{
+			{From: "web", Subject: "old", Content: "first report"},
+			{From: "api", Subject: "tests", Content: "all unit tests passed"},
+			{From: "docs", Subject: "readme", Content: "updated guides"},
+			{From: "ops", Subject: "deploy", Content: "staging healthy"},
+		},
+	}
+
+	// Speak off by default: enqueueAttention produces zero spoken alerts.
+	h.enqueueAttention(&attentionItem{
+		Key:    "conflict:shared.go",
+		Kind:   attnConflict,
+		Member: "api",
+		Title:  "shared.go edited by api and web",
+	})
+	if len(sp.spoken) != 0 {
+		t.Fatalf("speak off must not speak desk alerts: %v", sp.spoken)
+	}
+
+	// Snapshot includes DeskActive, DeskPage, DeskAttention, DeskReports (newest first, capped at 3), and Peers.
+	snap := h.buildFastSnapshot(false)
+	if !snap.DeskActive || snap.DeskPage != "api" {
+		t.Fatalf("expected DeskActive=true DeskPage=api, got %+v", snap)
+	}
+	if len(snap.DeskAttention) != 1 || snap.DeskAttention[0].Kind != "conflict" {
+		t.Fatalf("unexpected DeskAttention: %+v", snap.DeskAttention)
+	}
+	if len(snap.DeskReports) != 3 || snap.DeskReports[0].From != "ops" || snap.DeskReports[2].From != "api" {
+		t.Fatalf("expected 3 newest reports newest-first, got %+v", snap.DeskReports)
+	}
+	if len(snap.Peers) != 1 || snap.Peers[0].Name != "api" {
+		t.Fatalf("unexpected Desk peers: %+v", snap.Peers)
+	}
+
+	// Enable user-scoped voice.speak (Desk reads UserVoiceSettings).
+	if err := setting.UpdateVoiceSpeakAt(true, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateVoiceSpeakAt: %v", err)
+	}
+
+	// Repeat enqueue with the same key does not re-speak.
+	h.enqueueAttention(&attentionItem{
+		Key:    "conflict:shared.go",
+		Kind:   attnConflict,
+		Member: "api",
+		Title:  "shared.go edited by api and web",
+	})
+	if len(sp.spoken) != 0 {
+		t.Fatalf("duplicate attention key must not re-speak: %v", sp.spoken)
+	}
+
+	// New worker error speaks once via deterministic fallback (no fast briefer configured).
+	h.enqueueAttention(&attentionItem{
+		Key:    "err:web:1",
+		Kind:   attnError,
+		Member: "web",
+		Title:  "build failed",
+		Detail: "exit status 1",
+	})
+	if len(sp.spoken) != 1 || sp.spoken[0] != "Error on web: exit status 1." {
+		t.Fatalf("expected worker error desk alert spoken, got %v", sp.spoken)
+	}
+
+	// Approval and report attention items do not double-speak via BriefDeskAlert.
+	h.enqueueAttention(&attentionItem{Key: "approval:a1", Kind: attnApproval, Member: "api", Title: "git push"})
+	h.enqueueAttention(&attentionItem{Key: "report:r1", Kind: attnReport, Member: "api", Title: "done"})
+	if len(sp.spoken) != 1 {
+		t.Fatalf("approval/report attention items must not fire BriefDeskAlert: %v", sp.spoken)
+	}
+
+	// Clearing attention allows re-announcing if the alert re-occurs later.
+	h.resolveAttentionForMember("web", attnError)
+	h.enqueueAttention(&attentionItem{
+		Key:    "err:web:1",
+		Kind:   attnError,
+		Member: "web",
+		Detail: "lint failed",
+	})
+	if len(sp.spoken) != 2 || sp.spoken[1] != "Error on web: lint failed." {
+		t.Fatalf("expected re-raised worker error spoken after resolve, got %v", sp.spoken)
+	}
+
+	// Hydration suppresses stale startup overlaps without blocking or speaking.
+	h.deskMode.hydrating = true
+	h.syncAttentionFromPoll([]desk.FileOverlap{{Path: "boot.go", Members: []string{"api", "web"}}}, time.Now())
+	h.deskMode.hydrating = false
+	if len(sp.spoken) != 2 {
+		t.Fatalf("hydration must not speak stale startup overlaps: %v", sp.spoken)
+	}
+
+	// syncAttentionFromPoll prunes spokenAlerts when an overlap clears so a later recurrence speaks again.
+	h.syncAttentionFromPoll(nil, time.Now())
+	h.syncAttentionFromPoll([]desk.FileOverlap{{Path: "boot.go", Members: []string{"api", "web"}}}, time.Now())
+	if len(sp.spoken) != 3 || !strings.Contains(sp.spoken[2], "File overlap on boot.go") || !strings.Contains(sp.spoken[2], "api, web") {
+		t.Fatalf("expected re-occurring file overlap to speak with members, got %v", sp.spoken)
+	}
+
+	// Multiple alerts in one poll batch coalesce into one brief instead of clobbering each other,
+	// and still deliver while an assist/auto wakeup turn is streaming.
+	h.streaming = true
+	h.deskMode.batchingAlerts = true
+	h.enqueueAttention(&attentionItem{Key: "err:ops:1", Kind: attnError, Member: "ops", Detail: "crash"})
+	h.enqueueAttention(&attentionItem{Key: "fuse:desk", Kind: attnFuse, Title: "Desk AI auto-wakeup paused: rapid event loop"})
+	h.deskMode.batchingAlerts = false
+	h.flushPendingDeskAlerts()
+	if len(sp.spoken) != 4 || !strings.Contains(sp.spoken[3], "Desk AI auto-wakeup paused") || !strings.Contains(sp.spoken[3], "+1 more") {
+		t.Fatalf("expected coalesced batch alert while streaming, got %v", sp.spoken)
+	}
+	h.streaming = false
+
+	// clearDeskFuseAttention clears spokenAlerts so a later fuse alert can speak again.
+	h.clearDeskFuseAttention()
+	h.enqueueAttention(&attentionItem{Key: "fuse:desk", Kind: attnFuse, Title: "Desk AI auto-wakeup paused: error streak"})
+	if len(sp.spoken) != 5 || !strings.Contains(sp.spoken[4], "error streak") {
+		t.Fatalf("expected fuse alert to re-announce after clearDeskFuseAttention, got %v", sp.spoken)
+	}
+
+	// Viewing a member page bypasses single-hop audio triage and transcribes directly.
+	if err := setting.UpdateVoiceEnabledAt(true, setting.ScopeUser); err != nil {
+		t.Fatalf("UpdateVoiceEnabledAt: %v", err)
+	}
+	sess := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess}
+	tr := &stubVoiceTranscriber{text: "run go test"}
+	h.autoVoice.transcriber = tr
+	deciderCalls := 0
+	h.autoVoice.audioDecider = &stubAudioDecider{
+		idleFn: func(context.Context, auto.IdleRequest, []byte, string) (auto.AudioDecision, error) {
+			deciderCalls++
+			return auto.AudioDecision{}, nil
+		},
+	}
+	h.autoVoice.phase = voiceRecording
+	h.autoVoice.recording = sess
+	h.stopAndTranscribeVoice(false)
+	if deciderCalls != 0 || tr.calls != 1 {
+		t.Fatalf("member-page voice should bypass single-hop triage: deciderCalls=%d tr.calls=%d", deciderCalls, tr.calls)
+	}
+
+	// Switching Desk pages mid-transcription safely puts transcript into composer instead of mis-routing.
+	sess2 := &stubVoiceSession{audio: []byte("wav"), mime: "audio/wav"}
+	h.autoVoice.recorder = &stubVoiceRecorder{avail: true, session: sess2}
+	h.autoVoice.transcriber = &stubVoiceTranscriberFunc{
+		fn: func(context.Context, []byte, string) (string, string, error) {
+			// Simulate user switching from @api to @web while transcribing.
+			h.deskMode.activePage = "web"
+			return "check api logs", "fast-1", nil
+		},
+	}
+	h.deskMode.activePage = "api"
+	h.view.Composer.SetText("")
+	h.autoVoice.phase = voiceRecording
+	h.autoVoice.recording = sess2
+	h.stopAndTranscribeVoice(false)
+	if got := h.view.Composer.Text(); got != "check api logs" {
+		t.Fatalf("page drift mid-transcription must fill composer instead of mis-routing, got %q", got)
+	}
+}
+
+type stubVoiceTranscriberFunc struct {
+	fn func(context.Context, []byte, string) (string, string, error)
+}
+
+func (f *stubVoiceTranscriberFunc) Transcribe(ctx context.Context, audio []byte, mime string) (string, string, error) {
+	return f.fn(ctx, audio, mime)
 }

@@ -98,6 +98,10 @@ type deskHostState struct {
 	attention           []*attentionItem
 	focusedAttentionKey string
 	lastHandledGroup    string
+	spokenAlerts        map[string]bool
+	pendingAlerts       []*attentionItem
+	batchingAlerts      bool
+	hydrating           bool
 	events              []deskEventEntry
 
 	autonomy          setting.DeskAutonomy
@@ -142,6 +146,13 @@ func (h *Host) deskViewingMemberPage() bool {
 	return h.deskMode != nil && h.deskMode.activePage != chat.DeskTargetDesk
 }
 
+func (h *Host) currentDeskPage() string {
+	if h.deskMode == nil {
+		return ""
+	}
+	return h.deskMode.activePage
+}
+
 func (h *Host) initDeskHost() error {
 	if !h.isDeskHost() {
 		return nil
@@ -165,6 +176,7 @@ func (h *Host) initDeskHost() error {
 		broadcasts:        map[string]*deskBroadcastTrack{},
 		lastSent:          map[string]deskSentPrompt{},
 		answeredApprovals: map[string]bool{},
+		spokenAlerts:      map[string]bool{},
 		memberErrorStreak: map[string]int{},
 		memberAutoMuted:   map[string]bool{},
 		autonomy:          h.settings.DeskAutonomy(),
@@ -209,7 +221,9 @@ func (h *Host) initDeskHost() error {
 		}
 	}
 	h.syncDeskBar()
+	dm.hydrating = true
 	h.syncAttentionFromPoll(desk.FindFileOverlaps(initialMembers), time.Now())
+	dm.hydrating = false
 	h.syncDeskLanding()
 	h.rebuildDeskHomeDocument(hasHistory)
 	h.refreshStatus()
@@ -585,6 +599,7 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 	}
 
 	dm.batchingPoll = true
+	dm.batchingAlerts = true
 	now := time.Now()
 	for name, m := range dm.members {
 		online := m.Online()
@@ -646,6 +661,8 @@ func (h *Host) handleDeskHostPoll(res deskHostPollResult) {
 
 	h.syncDeskBar()
 	h.syncAttentionFromPoll(overlaps, now)
+	dm.batchingAlerts = false
+	h.flushPendingDeskAlerts()
 	h.syncDeskLanding()
 	h.refreshStatus()
 	h.syncRemoteDeskApprovals()

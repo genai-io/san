@@ -113,6 +113,7 @@ func BuildIdleAudioPrompts(req IdleRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("  - REPLY\n    Follow on line 3+ with a concise direct answer (1-4 sentences, same language as the user). Use ONLY for general knowledge, quick concepts, or status questions answerable purely from the session snapshot.\n")
 	sb.WriteString("  - CLARIFY\n    Follow on line 3+ with one crisp clarifying question ONLY when the request is genuinely ambiguous and acting without clarification would waste significant work.\n")
 	appendIdlePoolSection(&sb, req)
+	appendDeskGuidance(&sb, req.Snapshot.DeskActive, false)
 	sb.WriteString("\nIf the spoken message is a slash command (starts with \"/\") or an @-mention, transcribe it verbatim on Line 1 and choose DELEGATE on Line 2.\n")
 	sb.WriteString("When in doubt, ALWAYS choose DELEGATE. Start immediately with \"TRANSCRIPT:\" on Line 1 with no markdown fences.")
 
@@ -137,6 +138,7 @@ func BuildBusyAudioPrompts(req BusyRequest) (sysPrompt, userPrompt string) {
 	sb.WriteString("  - REPLY\n    Follow on line 3+ with a concise answer (1-3 sentences, same language as the user) WITHOUT interrupting the running agent. Use when the user asks about current progress, status, peer sessions, a concept, or a side question answerable from the live snapshot.\n")
 	sb.WriteString("  - STEER\n    Queue the user's message to inject at the agent's next step. Use when the user adds a constraint, follow-up requirement, or mild course adjustment that builds on the current work.\n")
 	sb.WriteString("  - INTERRUPT\n    Immediately cancel the current turn and restart with the user's message. Use ONLY when the user explicitly tells the agent to stop, abort, undo direction, or switch to a conflicting task.\n")
+	appendDeskGuidance(&sb, req.Snapshot.DeskActive, true)
 	sb.WriteString("\nWhen unsure between STEER and INTERRUPT, choose STEER. Start immediately with \"TRANSCRIPT:\" on Line 1 with no markdown fences.")
 
 	var ub strings.Builder
