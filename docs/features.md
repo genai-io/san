@@ -145,7 +145,7 @@ For ideas that haven't shipped, see [Design exploration](#design-exploration).
                                         [San runtime on host]
   ```
 
-- [Inspector](packages/inspector.md) — Reads the original run record instead of maintaining a separate debug history. `san inspector` serves a read-only browser UI on loopback, using the native store to replay committed events and reconstruct requests. New committed batches reach the browser over SSE.
+- [Inspector](packages/inspector.md) — Reads the original run record instead of maintaining a separate debug history. `san inspector` serves a read-only browser UI on loopback, using the native store to replay committed events and reconstruct requests, including an **Auto routing** view summarizing System 1 directives, latency, System 2 sticky/escalation reasons, and Prompt Cache hit rates. New committed batches reach the browser over SSE.
 
   `Native event store -> replay and SSE -> local browser`
 

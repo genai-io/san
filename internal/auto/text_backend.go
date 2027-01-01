@@ -64,6 +64,7 @@ func (b *TextBackend) Brief(ctx context.Context, req BriefRequest) (string, erro
 	var admission []llm.CompletionAdmission
 	if b.Session != nil {
 		recording = b.Session.Completion(session.PurposeFast)
+		recording.SetRoute(&session.RouteMeta{Name: "auto", Reason: "fast-brief"})
 		if adm := recording.Admission(); adm != nil {
 			admission = append(admission, adm)
 		}
@@ -110,6 +111,11 @@ func (b *TextBackend) run(ctx context.Context, mode streamMode, maxPool int, tim
 	var admission []llm.CompletionAdmission
 	if b.Session != nil {
 		recording = b.Session.Completion(session.PurposeFast)
+		reason := "fast-idle"
+		if mode == modeBusy {
+			reason = "fast-busy"
+		}
+		recording.SetRoute(&session.RouteMeta{Name: "auto", Reason: reason})
 		if adm := recording.Admission(); adm != nil {
 			admission = append(admission, adm)
 		}

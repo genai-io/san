@@ -14,6 +14,7 @@ class Element {
   get textContent(){return this.ownText+this.children.map(child=>child.textContent).join('');}
   addEventListener(event,handler){this.listeners[event]=handler;}
   setAttribute(name,value){this.attributes[name]=value;}
+  getAttribute(name){return this.attributes[name] ?? null;}
   appendChild(child){this.children.push(child);}
   replaceChildren(...children){this.children=children;}
   scrollIntoView(){}
@@ -36,7 +37,7 @@ async function viewer(sessionPage=()=>({items:[]}), url='http://localhost/', ses
         resolveText:text=>resolve({ok:true,text:async()=>text})}));
     }});
   for (const script of ['detail.js','app.js']) vm.runInContext(readFileSync(join(__dirname,'assets',script),'utf8'),context);
-  const app=vm.runInContext('({state,openSession,showDetail,showTree,refreshPromptPanel,renderInline,classify,passesFilter,ingestBatch,showDiagnostics,jsonView})',context);
+  const app=vm.runInContext('({state,openSession,showDetail,showTree,showRouting,refreshPromptPanel,renderInline,classify,passesFilter,ingestBatch,showDiagnostics,jsonView})',context);
   await new Promise(setImmediate);return {...app,element,requests,sessionRequests,documentListeners};
 }
 const event=(seq,type,payload={},source)=>({seq,type,v:1,time:1000,payload,...(source?{source}:{})});
@@ -629,4 +630,71 @@ test('showTree renders visual branch tree with labels, HEAD badge and click-to-j
   assert.ok(node3,'node #3 button');
   node3.listeners.click();
   assert.match(v.element('#detail-body').textContent,/#3 · message\.append/);
+});
+
+test('Auto routing view aggregates System 1/2 decisions, cache hits, latency and click-to-jump',async()=>{
+  const v=await viewer();
+  v.openSession('auto-obs');
+  v.ingestBatch(batch(1,[
+    event(1,'session.create',{agent_id:'main',project:'p',workspace:'/w',initial_cwd:'/w'}),
+    event(2,'inference.start',{purpose:'fast',request:{provider:'alibaba',model:'qwen3-omni-flash'},input:{standalone:'a'.repeat(64)},route:{name:'auto',reason:'fast-voice-idle'}}),
+    event(3,'inference.finish',{outcome:'success',duration_ms:180,usage:{input:120,output:20},output:{text:'TRANSCRIPT: check build\nDELEGATE #2 fix build'}},{seq:2}),
+    event(4,'inference.start',{purpose:'turn',turn_id:'t1',request:{provider:'google',model:'gemini-2.5-pro',generation_options:{effort:'medium'}},input:{conversation:{}},route:{name:'auto',reason:'sticky 24k',tier:1}}),
+    event(5,'inference.finish',{outcome:'success',duration_ms:2100,usage:{input:1000,cache_read:9000,output:300},stop_reason:'end_turn'},{seq:4}),
+    event(6,'inference.start',{purpose:'turn',turn_id:'t2',request:{provider:'google',model:'gemini-2.5-pro',generation_options:{effort:'high'}},input:{conversation:{}},route:{name:'auto',reason:'escalate:errors',tier:2}}),
+    event(7,'inference.finish',{outcome:'success',duration_ms:3200,usage:{input:1500,cache_read:8500,output:400},stop_reason:'end_turn'},{seq:6}),
+    event(8,'inference.start',{purpose:'fast',request:{provider:'alibaba',model:'qwen3-omni-flash'},input:{standalone:'b'.repeat(64)},route:{name:'auto',reason:'fast-brief'}}),
+    event(9,'inference.finish',{outcome:'success',duration_ms:240,usage:{input:90,output:15},output:{text:'Tests passed across 3 files.'}},{seq:8}),
+  ]));
+
+  // Timeline previews surface route reason and parsed System 1 directive.
+  const rows=v.element('#timeline').children;
+  assert.match(rows[1].textContent,/qwen3-omni-flash · standalone · fast-voice-idle/);
+  assert.match(rows[2].textContent,/DELEGATE #2 · 180 ms/);
+  assert.match(rows[3].textContent,/gemini-2\.5-pro · conversation · sticky 24k/);
+  assert.match(rows[8].textContent,/BRIEF · 240 ms/);
+
+  // Event details surface Route metadata on start and parsed Fast decision on finish.
+  await v.showDetail(2);
+  const fastDetail=expand(v.element('#detail-body'),'Event').textContent;
+  assert.match(fastDetail,/Fast decision.*ActionDELEGATE.*Choice#2.*Reasonfix build.*Transcriptcheck build/s);
+
+  const pendingStart=v.showDetail(5);
+  const turnStartDetail=expand(v.element('#detail-body'),'Event').textContent;
+  assert.match(turnStartDetail,/Routeauto.*Route reasonescalate:errors.*Route tier2/s);
+  v.requests.at(-1).resolve({...snapshot('sys'),request:{System:'sys'}});
+  await pendingStart;
+
+  // showRouting renders System 1/2 summary, p95 latency, cache ratio, models breakdown and clickable trace.
+  v.showRouting();
+  const detailText=v.element('#detail-body').textContent;
+  assert.match(detailText,/System 1 \(Fast\)2 calls \(1 voice\)/);
+  assert.match(detailText,/1 DELEGATE · 1 BRIEF/);
+  assert.match(detailText,/Fast latency210 ms avg · 240 ms p95/);
+  assert.match(detailText,/1 sticky · 1 escalated/);
+  assert.match(detailText,/88% \(17,500 read\)/);
+  assert.match(detailText,/gemini-2\.5-pro \(high\)/);
+
+  // Live SSE batch with inference events refreshes the open Auto routing view,
+  // deduplicates multi-step turn_id outcomes, and handles next-line TRANSCRIPT, fences, failed brief, and cancelled fast calls.
+  v.ingestBatch(batch(2,[
+    event(10,'inference.start',{purpose:'turn',turn_id:'t2',request:{provider:'google',model:'gemini-2.5-pro',generation_options:{effort:'high'}},input:{conversation:{}},route:{name:'auto',reason:'escalate:errors',tier:2}}),
+    event(11,'inference.finish',{outcome:'success',duration_ms:0,usage:{input:500,cache_read:0,output:100},stop_reason:'end_turn'},{seq:10}),
+    event(12,'inference.start',{purpose:'fast',request:{provider:'alibaba',model:'qwen3-omni-flash'},input:{standalone:'c'.repeat(64)},route:{name:'auto',reason:'fast-voice-busy'}}),
+    event(13,'inference.finish',{outcome:'success',duration_ms:150,output:{text:'```\nTRANSCRIPT:\nstop now\nINTERRUPT: user aborted\n```'}},{seq:12}),
+    event(14,'inference.start',{purpose:'fast',request:{provider:'alibaba',model:'qwen3-omni-flash'},input:{standalone:'d'.repeat(64)},route:{name:'auto',reason:'fast-brief'}}),
+    event(15,'inference.finish',{outcome:'failure',duration_ms:300},{seq:14}),
+    event(16,'inference.start',{purpose:'fast',request:{provider:'alibaba',model:'qwen3-omni-flash'},input:{standalone:'e'.repeat(64)},route:{name:'auto',reason:'fast-idle'}}),
+    event(17,'inference.finish',{outcome:'cancelled',duration_ms:40},{seq:16}),
+  ]));
+  const updatedText=v.element('#detail-body').textContent;
+  // t2 ran two inferences (seq 6 and 10) but still counts once in per-turn escalated stats.
+  assert.match(updatedText,/1 sticky · 1 escalated/);
+  assert.match(updatedText,/1 DELEGATE · 1 BRIEF · 1 INTERRUPT · 1 ERROR · 1 CANCELLED/);
+
+  // Clicking a trace row jumps straight to that inference step even when inference filter is hidden.
+  v.state.filters.inference=false;
+  const traceButtons=descendants(v.element('#detail-body')).filter(el=>el.className==='routing-trace-row');
+  traceButtons[1].listeners.click();
+  assert.match(v.element('#detail-body').textContent,/#4 · inference\.start/);
 });

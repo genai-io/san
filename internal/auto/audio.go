@@ -52,6 +52,11 @@ func (g *GeminiAudioBackend) runAudio(ctx context.Context, mode streamMode, maxP
 	var admission []llm.CompletionAdmission
 	if g != nil && g.Session != nil {
 		recording = g.Session.Completion(session.PurposeFast)
+		reason := "fast-voice-idle"
+		if mode == modeBusy {
+			reason = "fast-voice-busy"
+		}
+		recording.SetRoute(&session.RouteMeta{Name: "auto", Reason: reason})
 		if adm := recording.Admission(); adm != nil {
 			admission = append(admission, adm)
 		}

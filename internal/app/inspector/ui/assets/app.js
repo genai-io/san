@@ -163,6 +163,8 @@ function openSession(id, sequence = null) {
   $('#show-history').setAttribute('aria-pressed', 'false');
   $('#show-tree').disabled = false;
   $('#show-tree').setAttribute('aria-pressed', 'false');
+  $('#show-routing').disabled = false;
+  $('#show-routing').setAttribute('aria-pressed', 'false');
   state.records = []; state.seenIDs.clear(); state.bySequence.clear(); state.rows.clear();
   state.calls.clear(); state.results.clear(); state.inferences.clear();
   timeline.replaceChildren();
@@ -197,6 +199,7 @@ async function showDiagnostics(id, source) {
     const response = await fetch('/api/sessions/' + encodeURIComponent(id) + '/records');
     const result = await response.json();
     if (state.currentSession !== id || state.eventSource !== source || state.detailRequest !== generation) return;
+    $('#show-routing').setAttribute('aria-pressed', 'false');
     detail.replaceChildren(textElement('h2', 'Read diagnostic'), textElement('p', result.error || ''),
       textElement('h3', 'Unvalidated file text (first 1 MiB; not committed events)'),
       textElement('pre', result.unvalidatedText || ''));
@@ -209,6 +212,7 @@ function ingestBatch(envelope, exactJSON) {
   const batchJSON = exactJSON ?? JSON.stringify(envelope);
   state.seenIDs.add(key);
   const start = state.records.length;
+  let hasInference = false;
   for (let ri = 0; ri < records.length; ri++) {
     const record = records[ri];
     // Keep unknown application records and malformed event containers visible.
@@ -216,6 +220,7 @@ function ingestBatch(envelope, exactJSON) {
     for (let ei = 0; ei < events.length; ei++) {
       const raw = events[ei];
       const rec = raw && typeof raw === 'object' ? raw : {raw};
+      if (rec.type === 'inference.start' || rec.type === 'inference.finish') hasInference = true;
       if (rec.seq === 1 && rec.type === 'session.create' && rec.v === 1 && state.currentSession) {
         const parent = rec.payload?.parent?.session;
         const agent = rec.payload?.agent_id;
@@ -235,6 +240,9 @@ function ingestBatch(envelope, exactJSON) {
   for (let i = start; i < state.records.length; i++) appendTimelineRow(state.records[i], i);
   updateTimelineCount();
   updateModelOutput();
+  if (hasInference && $('#show-routing').getAttribute('aria-pressed') === 'true') {
+    renderRoutingPanel();
+  }
   if (state.bySequence.has(state.pendingSequence)) selectEvent(state.currentSession, state.pendingSequence);
 }
 function inferenceStart(rec) {
@@ -362,10 +370,16 @@ function timelineOverview(rec, label) {
     case 'context.compact': return {preview:p.through ? 'Through #' + p.through : ''};
     case 'context.edit': return {preview:join(p.target && '#' + p.target, p.content == null ? 'omitted' : 'replaced', p.reason)};
     case 'inference.start': return {label:inferenceLabel(rec, label), preview:join(p.request?.model,
-      p.input?.standalone ? 'standalone' : p.input?.conversation ? 'conversation' : '')};
-    case 'inference.finish': return {label:inferenceLabel(rec, label),
-      preview:join(p.stop_reason?.replaceAll('_', ' '), duration, p.reason), ...terminal,
-      status: outcome === 'success' && asides.has(inferenceStart(rec)?.payload?.purpose) ? 'Model completed' : terminal.status};
+      p.input?.standalone ? 'standalone' : p.input?.conversation ? 'conversation' : '', p.route?.reason)};
+    case 'inference.finish': {
+      const start = inferenceStart(rec);
+      const startPurpose = start?.payload?.purpose;
+      const fastDec = startPurpose === 'fast' ? parseFastOutput(p.output?.text, start?.payload?.route?.reason) : null;
+      const fastTag = fastDec ? (fastDec.action + (fastDec.choice ? ' #' + fastDec.choice : '')) : '';
+      return {label:inferenceLabel(rec, label),
+        preview:join(fastTag, p.stop_reason?.replaceAll('_', ' '), duration, p.reason), ...terminal,
+        status: outcome === 'success' && asides.has(startPurpose) ? 'Model completed' : terminal.status};
+    }
     case 'permission.decide': return {label:join(label, toolName), preview:join(p.by && 'By ' + p.by, p.scope, p.reason), ...terminal};
     case 'tool.finish': return {preview:join(toolName, duration, p.details?.Path, p.reason), ...terminal};
     case 'hook.finish': return {label:join(label, hookTriggers.get(p.trigger) ?? p.trigger), preview:join(duration, p.matcher, p.reason) ||
@@ -477,6 +491,7 @@ async function showHistory() {
   state.pendingSequence = null;
   $('#show-history').setAttribute('aria-pressed', 'true');
   $('#show-tree').setAttribute('aria-pressed', 'false');
+  $('#show-routing').setAttribute('aria-pressed', 'false');
   const body = document.createElement('div');
   detail.replaceChildren(textElement('p', 'Session overview', 'detail-type'),
     textElement('h2', 'Session history', 'detail-title'), body);
@@ -550,6 +565,7 @@ async function showTree() {
   state.pendingSequence = null;
   $('#show-history').setAttribute('aria-pressed', 'false');
   $('#show-tree').setAttribute('aria-pressed', 'true');
+  $('#show-routing').setAttribute('aria-pressed', 'false');
   const body = document.createElement('div');
   detail.replaceChildren(textElement('p', 'Session tree', 'detail-type'),
     textElement('h2', 'Branches', 'detail-title'), body);
@@ -567,6 +583,169 @@ async function showTree() {
     }
   }
 }
+function computeRoutingStats() {
+  const fast = {total: 0, voice: 0, actions: new Map(), durations: [], tokens: 0};
+  const turn = {total: 0, routed: 0, sticky: 0, escalated: 0, router: 0, fallback: 0, input: 0, cacheRead: 0, output: 0};
+  const models = new Map();
+  const trace = [];
+  const countedTurns = new Set();
+  for (const rec of state.records) {
+    if (!supported(rec) || rec.type !== 'inference.start') continue;
+    const p = rec.payload || {};
+    if (p.purpose !== 'fast' && p.purpose !== 'turn') continue;
+    const fin = state.inferences.get(rec.seq)?.finish?.payload;
+    const model = p.request?.model || '(unknown)';
+    const effort = p.request?.generation_options?.effort || '';
+    const dur = Number.isFinite(fin?.duration_ms) ? fin.duration_ms : null;
+    const u = fin?.usage || {};
+    const inTok = Number.isFinite(u.input) ? u.input : 0;
+    const cacheRead = Number.isFinite(u.cache_read) ? u.cache_read : 0;
+    const outTok = Number.isFinite(u.output) ? u.output : 0;
+    const key = model + '\0' + effort;
+    let bucket = models.get(key);
+    if (!bucket) models.set(key, bucket = {model, effort, calls: 0, durations: [], input: 0, cacheRead: 0, output: 0});
+    bucket.calls++;
+    if (dur !== null) bucket.durations.push(dur);
+    bucket.input += inTok;
+    bucket.cacheRead += cacheRead;
+    bucket.output += outTok;
+
+    const routeReason = p.route?.reason || '';
+    if (p.purpose === 'fast') {
+      fast.total++;
+      if (routeReason.startsWith('fast-voice')) fast.voice++;
+      if (dur !== null) fast.durations.push(dur);
+      fast.tokens += inTok + outTok;
+      const dec = fin?.outcome === 'success' ? parseFastOutput(fin?.output?.text, routeReason) : null;
+      const act = dec?.action || (!fin ? 'PENDING' : fin.outcome === 'failure' ? 'ERROR' : fin.outcome === 'cancelled' ? 'CANCELLED' : 'RAW');
+      fast.actions.set(act, (fast.actions.get(act) || 0) + 1);
+      const detail = dec ? (dec.action + (dec.choice ? ' #' + dec.choice : '') + (dec.reason ? ' · ' + dec.reason : '')) : (act !== 'RAW' ? act : (routeReason || 'fast'));
+      trace.push({seq: rec.seq, role: 'S1', model, effort, detail, dur, cachePct: null, failed: fin?.outcome === 'failure'});
+    } else {
+      turn.total++;
+      turn.input += inTok;
+      turn.cacheRead += cacheRead;
+      turn.output += outTok;
+      if (p.route) {
+        const turnKey = p.turn_id || ('#' + rec.seq);
+        if (!countedTurns.has(turnKey)) {
+          countedTurns.add(turnKey);
+          turn.routed++;
+          if (routeReason.startsWith('sticky')) turn.sticky++;
+          else if (routeReason.startsWith('escalate:')) turn.escalated++;
+          else if (routeReason.startsWith('fallback')) turn.fallback++;
+          else if (routeReason) turn.router++;
+        }
+      }
+      const denom = inTok + cacheRead;
+      const cachePct = cacheRead > 0 && denom > 0 ? Math.round((cacheRead * 100) / denom) : null;
+      if (p.route) {
+        trace.push({seq: rec.seq, role: 'S2', model, effort, detail: routeReason || 'turn', dur, cachePct, failed: fin?.outcome === 'failure'});
+      }
+    }
+  }
+  return {fast, turn, models: [...models.values()], trace};
+}
+
+function durationSummary(list) {
+  if (!list.length) return undefined;
+  const sorted = [...list].sort((a, b) => a - b);
+  const avg = Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length);
+  const p95 = sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1))];
+  return sorted.length > 1 ? `${avg} ms avg · ${p95} ms p95` : `${avg} ms`;
+}
+
+function renderRoutingPanel() {
+  const id = state.currentSession;
+  if (!id) return;
+  const stats = computeRoutingStats();
+  const nodes = [];
+  if (stats.fast.total === 0 && stats.turn.total === 0) {
+    nodes.push(textElement('p', 'No model inferences recorded in this session yet.', 'detail-note'));
+  } else {
+    const actionBreakdown = [...stats.fast.actions.entries()].map(([k, v]) => `${v} ${k}`).join(' · ');
+    const cacheDenom = stats.turn.input + stats.turn.cacheRead;
+    const cacheRatio = cacheDenom > 0 && stats.turn.cacheRead > 0
+      ? `${Math.round((stats.turn.cacheRead * 100) / cacheDenom)}% (${stats.turn.cacheRead.toLocaleString()} read)`
+      : undefined;
+    const s2Breakdown = [
+      stats.turn.sticky && `${stats.turn.sticky} sticky`,
+      stats.turn.escalated && `${stats.turn.escalated} escalated`,
+      stats.turn.router && `${stats.turn.router} router`,
+      stats.turn.fallback && `${stats.turn.fallback} fallback`,
+    ].filter(Boolean).join(' · ');
+
+    nodes.push(section('Summary', fields([
+      ['System 1 (Fast)', stats.fast.total ? `${stats.fast.total} call${stats.fast.total === 1 ? '' : 's'}${stats.fast.voice ? ` (${stats.fast.voice} voice)` : ''}` : '0 calls'],
+      ['Fast actions', actionBreakdown || undefined],
+      ['Fast latency', durationSummary(stats.fast.durations)],
+      ['Fast tokens', stats.fast.tokens ? stats.fast.tokens.toLocaleString() : undefined],
+      ['System 2 (Turn)', `${stats.turn.total} call${stats.turn.total === 1 ? '' : 's'}${stats.turn.routed ? ` (${stats.turn.routed} routed)` : ''}`],
+      ['Routing outcomes', s2Breakdown || undefined],
+      ['Prompt cache hit', cacheRatio],
+    ])));
+
+    if (stats.models.length > 0) {
+      const list = document.createElement('ul');
+      list.className = 'routing-list';
+      for (const m of stats.models) {
+        const li = document.createElement('li');
+        li.className = 'routing-model-row';
+        li.appendChild(textElement('span', m.effort ? `${m.model} (${m.effort})` : m.model, 'routing-model-name'));
+        const meta = [
+          `${m.calls}×`,
+          durationSummary(m.durations),
+          m.cacheRead > 0 ? `${m.cacheRead.toLocaleString()} cache` : '',
+          (m.input + m.output) > 0 ? `${(m.input + m.output).toLocaleString()} tok` : '',
+        ].filter(Boolean).join(' · ');
+        li.appendChild(textElement('span', meta, 'routing-model-meta'));
+        list.appendChild(li);
+      }
+      nodes.push(section('Models & efforts', list));
+    }
+
+    if (stats.trace.length > 0) {
+      const list = document.createElement('ul');
+      list.className = 'routing-list';
+      for (const step of stats.trace) {
+        const li = document.createElement('li');
+        const btn = textElement('button', '', 'routing-trace-row');
+        btn.type = 'button';
+        btn.addEventListener('click', () => selectEvent(id, step.seq));
+        btn.appendChild(textElement('span', '#' + step.seq, 'step-seq'));
+        btn.appendChild(textElement('span', step.role, 'routing-badge ' + (step.role === 'S1' ? 'is-s1' : 'is-s2')));
+        btn.appendChild(textElement('span', step.effort ? `${step.model} (${step.effort})` : step.model, 'routing-trace-model'));
+        btn.appendChild(textElement('span', step.detail, step.failed ? 'routing-trace-detail failed' : 'routing-trace-detail'));
+        const tail = [step.cachePct !== null ? `${step.cachePct}% cache` : '', step.dur !== null ? `${step.dur} ms` : ''].filter(Boolean).join(' · ');
+        if (tail) btn.appendChild(textElement('span', tail, 'routing-trace-meta'));
+        li.appendChild(btn);
+        list.appendChild(li);
+      }
+      nodes.push(section('Routing trace · ' + stats.trace.length, list));
+    }
+  }
+  detail.replaceChildren(
+    textElement('p', 'Auto routing observability', 'detail-type'),
+    textElement('h2', 'Auto routing', 'detail-title'),
+    ...nodes,
+  );
+}
+
+function showRouting() {
+  const id = state.currentSession;
+  if (!id) return;
+  markRow(state.rows.get(state.selectedRecordID), false);
+  state.selectedRecordID = null;
+  cancelContextLoad();
+  state.detailRequest++;
+  state.pendingSequence = null;
+  $('#show-history').setAttribute('aria-pressed', 'false');
+  $('#show-tree').setAttribute('aria-pressed', 'false');
+  $('#show-routing').setAttribute('aria-pressed', 'true');
+  renderRoutingPanel();
+  detail.scrollTop = 0;
+}
+
 async function showDetail(index) {
   const rec = state.records[index]; if (!rec) return;
   const id = state.currentSession, key = rec._key;
@@ -577,6 +756,7 @@ async function showDetail(index) {
   state.pendingSequence = null;
   $('#show-history').setAttribute('aria-pressed', 'false');
   $('#show-tree').setAttribute('aria-pressed', 'false');
+  $('#show-routing').setAttribute('aria-pressed', 'false');
   const eventType = textElement('p', '#' + display(rec.seq ?? '?') + ' · ' + display(rec.type || 'Unknown event'), 'detail-type');
   const title = textElement('h2', describeStep(rec).label, 'detail-title');
   const meta = fields([['Time', formatTime(rec.time)], ['Source', eventReference(rec.source, id)]]);
@@ -642,6 +822,7 @@ function toggleDetailWidth(wide) {
 $('#detail-expand').addEventListener('click', () => toggleDetailWidth(!$('main').classList.contains('detail-wide')));
 $('#show-history').addEventListener('click', showHistory);
 $('#show-tree').addEventListener('click', showTree);
+$('#show-routing').addEventListener('click', showRouting);
 $('#toggle-prompt').addEventListener('click', () => togglePrompt(!$('main').classList.contains('show-prompt')));
 $('#prompt-close').addEventListener('click', () => togglePrompt(false));
 $('#prompt-backdrop').addEventListener('click', () => togglePrompt(false));

@@ -75,7 +75,7 @@ San 以**只追加、单写者的树形事件流（Append-Only Event Tree）**�
 | 对话与上下文 | `message.append` | Tree | `messages: []ai.Message, accepted?: bool` | 追加原生 SDK 消息（保留签名、加密推理、图片、工具 ID）。 |
 | | `context.compact` | Tree | `summary: ai.Message, through: uint64, tokens_before?, details?` | 活动上下文替换为 `[summary]` + 活动路径上 `seq > through` 的近期原文与待消费输入；历史保留全部。 |
 | | `context.edit` | Tree | `target: uint64, message_id, content: PatchField[ai.Content], reason?` | 分支局部非破坏性改写：`ClearField` 从模型上下文省略，`SetField` 替换模型可见内容；原始历史、展示与账单不变。 |
-| 模型调用 | `inference.start` | Tree | `purpose, turn_id?, request, input (conversation\|standalone), instructions_digest?, toolset_digest?` | 开启一次模型调用；对话调用按 `Parent(seq)` 路径校验重建，独立调用存 `blobs/`。 |
+| 模型调用 | `inference.start` | Tree | `purpose, turn_id?, request, input (conversation\|standalone), instructions_digest?, toolset_digest?, route?` | 开启一次模型调用；对话调用按 `Parent(seq)` 路径校验重建，独立调用存 `blobs/`。 |
 | | `inference.finish` | Tree 或 Meta (`parent=0`) | `outcome, stop_reason?, usage?, duration_ms?, error?, reason?, output?` | 关闭 `source` 指向的调用并累计全树 `TotalUsage`。 |
 | 工具与关卡 | `permission.decide` | Tree | `call_id, decision (allow\|deny\|cancelled), by, scope?, reason?, asked?` | 工具执行前的裁决事实；会话授权永不跨恢复保留。 |
 | | `tool.finish` | Tree | `call_id, outcome, duration_ms?, error?, details?, child_session?` | 已允许调用的结局、展示细节与子会话关联。 |

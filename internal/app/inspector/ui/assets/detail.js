@@ -288,6 +288,44 @@ function relatedTool(index, id, callID, title) {
   return entry ? [section(title, fields([['Event', eventReference({seq: entry.seq}, id)]]), contentBlock(entry.block))] : [];
 }
 
+function parseFastOutput(text, routeReason) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  if (routeReason === 'fast-brief') {
+    return {action: 'BRIEF', text: text.trim()};
+  }
+  const lines = text.replace(/\r\n/g, '\n').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('```'));
+  if (!lines.length) return null;
+  let idx = 0;
+  let transcript;
+  const trMatch = /^TRANSCRIPT\s*[:：]\s*(.*)$/i.exec(lines[idx]);
+  if (trMatch) {
+    transcript = trMatch[1].trim();
+    idx++;
+    if (!transcript && idx < lines.length && !/^(REPLY|CLARIFY|DELEGATE|STEER|INTERRUPT)(?:[:：\s]|$)/i.test(lines[idx])) {
+      transcript = lines[idx];
+      idx++;
+    }
+    if (idx >= lines.length) return {action: 'TRANSCRIPT', transcript};
+  }
+  const dirMatch = /^(REPLY|CLARIFY|DELEGATE|STEER|INTERRUPT)(?:[:：])?(?:\s+(.*))?$/i.exec(lines[idx]);
+  if (!dirMatch) return transcript !== undefined ? {action: 'TRANSCRIPT', transcript} : null;
+  const action = dirMatch[1].toUpperCase();
+  const rest = (dirMatch[2] || '').trim();
+  let choice, reason;
+  if (action === 'DELEGATE' && rest) {
+    const dm = /^#?(\d+)(?:\s+(.*))?$/.exec(rest);
+    if (dm && Number(dm[1]) >= 1) {
+      choice = Number(dm[1]);
+      reason = (dm[2] || '').trim() || undefined;
+    } else {
+      reason = rest;
+    }
+  } else if ((action === 'STEER' || action === 'INTERRUPT') && rest) {
+    reason = rest;
+  }
+  return {action, choice, reason, transcript};
+}
+
 function eventDetails(rec, id) {
   const p = rec.payload || {};
   const toolName = state.calls.get(p.call_id)?.block.tool_call?.name;
@@ -328,12 +366,26 @@ function eventDetails(rec, id) {
       ]))];
     case 'inference.start':
       return [section('Model call', fields([['Purpose', p.purpose], ['Operation', asides.get(p.purpose)?.operation], ['Turn', p.turn_id], ['Provider', p.request?.provider],
-        ['Model', p.request?.model], ['Input', p.input?.standalone ? 'Standalone' : p.input?.conversation ? 'Conversation' : undefined],
+        ['Model', p.request?.model], ['Route', p.route?.name], ['Route reason', p.route?.reason],
+        ['Route tier', p.route?.tier > 0 ? p.route.tier : undefined],
+        ['Input', p.input?.standalone ? 'Standalone' : p.input?.conversation ? 'Conversation' : undefined],
         ['Standalone blob', p.input?.standalone], ['Instructions digest', p.instructions_digest], ['Toolset digest', p.toolset_digest]]),
         ...(p.request?.generation_options ? [disclosure('Generation options', () => [namedFields(p.request.generation_options)])] : []))];
-    case 'inference.finish':
-      return [section('Inference outcome', fields([['Operation', asides.get(inferenceStart(rec)?.payload?.purpose)?.operation],
-        ...outcomeFields(p), ['Stop reason', p.stop_reason]]))];
+    case 'inference.finish': {
+      const start = inferenceStart(rec);
+      const startPurpose = start?.payload?.purpose;
+      const fastDecision = startPurpose === 'fast' ? parseFastOutput(p.output?.text, start?.payload?.route?.reason) : null;
+      return [
+        section('Inference outcome', fields([['Operation', asides.get(startPurpose)?.operation],
+          ...outcomeFields(p), ['Stop reason', p.stop_reason]])),
+        ...(fastDecision ? [section('Fast decision', fields([
+          ['Action', fastDecision.action],
+          ['Choice', fastDecision.choice ? '#' + fastDecision.choice : undefined],
+          ['Reason', fastDecision.reason],
+          ['Transcript', fastDecision.transcript],
+        ]))] : []),
+      ];
+    }
     case 'permission.decide':
       return [section('Permission decision', fields([['Tool', toolName], ['Call ID', p.call_id], ['Decision', p.decision], ['Authority', p.by],
         ['Scope', p.scope], ['Reason', p.reason]])),

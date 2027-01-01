@@ -162,6 +162,7 @@ func cloneEvent(e Event) Event {
 	case *InferenceStartPayload:
 		cp := *p
 		cp.Request = cloneEventConfig(p.Request)
+		cp.Route = clonePtr(p.Route)
 		if p.Input.Conversation != nil {
 			conv := ConversationInput{Append: cloneMessages(p.Input.Conversation.Append)}
 			cp.Input.Conversation = &conv

@@ -437,6 +437,11 @@ func (p *Projection) validateInferenceStart(v InferenceStartPayload) error {
 	if v.Request.Provider == nil || v.Request.Model == nil {
 		return invalidEvent("actual request provider/model required")
 	}
+	if v.Route != nil {
+		if v.Route.Tier < 0 || (v.Route.Name == "" && v.Route.Reason == "") || len(v.Route.Name) > 128 || len(v.Route.Reason) > maxReason {
+			return invalidEvent("invalid inference route metadata")
+		}
+	}
 	in := v.Input
 	if (in.Conversation == nil) == (in.Standalone == "") {
 		return invalidEvent("input must be exactly one of conversation or standalone")

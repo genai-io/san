@@ -623,6 +623,9 @@ func (h *Host) openModelPickerAt(autoTab bool) {
 					h.activeRouteReason = ""
 					h.autoAnnounced = false
 					h.lastDisplayedModel = ""
+					if h.runtime != nil {
+						h.runtime.SetRoute(nil)
+					}
 					h.syncVoiceCapability()
 					h.syncDeskState()
 					h.refreshStatus()
@@ -718,6 +721,9 @@ func (h *Host) openModelPickerAt(autoTab bool) {
 						h.activeRouteReason = ""
 						h.autoAnnounced = false
 						h.lastDisplayedModel = ""
+						if h.runtime != nil {
+							h.runtime.SetRoute(nil)
+						}
 						h.syncDeskState()
 						h.refreshStatus()
 					}
@@ -966,6 +972,9 @@ func (h *Host) applyMainSlotLive() {
 				h.autoAnnounced = false
 				h.lastDisplayedModel = ""
 				h.routeState = llm.RouteSessionState{}
+				if h.runtime != nil {
+					h.runtime.SetRoute(nil)
+				}
 				h.syncVoiceCapability()
 				h.syncDeskState()
 				h.refreshStatus()
@@ -994,6 +1003,9 @@ func (h *Host) applyMainSlotLive() {
 			h.autoAnnounced = false
 			h.lastDisplayedModel = ""
 			h.routeState = llm.RouteSessionState{}
+			if h.runtime != nil {
+				h.runtime.SetRoute(nil)
+			}
 			h.syncVoiceCapability()
 			h.syncDeskState()
 			h.refreshStatus()

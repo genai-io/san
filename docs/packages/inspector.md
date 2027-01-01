@@ -57,7 +57,11 @@ The UI renders event-specific details before requesting a validated snapshot.
 Tool details show recorded execution metadata separately from model-facing
 results. The details pane and system prompt drawer share the selected snapshot.
 **Raw batch** shows committed events; **Raw SDK request** shows the reconstructed
-request without grouping reminder text. Request generations and stream identity
+request without grouping reminder text. The **Auto routing** view aggregates
+System 1 (`fast`) directives, latency, System 2 (`turn`) route reasons
+(`sticky`, `escalate:*`, `router`, `fallback`), Prompt Cache hit ratio, and a
+clickable per-inference routing trace directly from native `inference.start`
+(`route`) and `inference.finish` events. Request generations and stream identity
 fence stale browser responses.
 
 ## Lifecycle and configuration

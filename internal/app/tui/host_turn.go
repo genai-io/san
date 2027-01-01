@@ -308,6 +308,7 @@ func (h *Host) injectMidTurnQueuedPrompt() bool {
 	msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 	msg = h.attachWaitingDeskMessages(msg)
 	h.dsk.peerUnattended = 0
+	h.runtime.SetRoute(h.currentRouteMeta())
 	if err := h.runtime.SendInput(runtime.PendingInput{
 		Message:     msg,
 		FromUser:    true,
@@ -399,6 +400,7 @@ func (h *Host) dispatchTurnWithVoice(text, display string, skipFast, voiceOrigin
 			msg := h.reminders.PrepareInput(core.UserMessage(content, attachments))
 			msg = h.attachWaitingDeskMessages(msg)
 			h.dsk.peerUnattended = 0
+			h.runtime.SetRoute(h.currentRouteMeta())
 			if err := h.runtime.SendInput(runtime.PendingInput{
 				Message:     msg,
 				FromUser:    true,
@@ -531,6 +533,7 @@ func (h *Host) dispatchSyntheticTurn(prompt, display string, completion *session
 			h.reminders.RequeueProvider(reminder.ProviderDesk)
 		}
 		msg := h.reminders.PrepareInput(core.UserMessage(prompt, nil))
+		h.runtime.SetRoute(h.currentRouteMeta())
 		if err := h.runtime.SendInput(runtime.PendingInput{
 			Message:     msg,
 			FromUser:    true,
@@ -750,6 +753,7 @@ func (h *Host) buildRuntimeParams() runtime.BuildParams {
 		params.ModelID = h.currentModel.ModelID
 	}
 	params.ThinkingEffort = h.effectiveThinkingEffort()
+	params.Route = h.currentRouteMeta()
 	mainTarget := h.mainTarget()
 	if resolvedCompact, err := h.routeSlot(setting.SlotCompaction); err != nil {
 		params.CompactClient = llm.NewFailingClient(err)
@@ -1331,6 +1335,7 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 		h.syncSubscriptionUsage(false)
 	} else if h.runtime != nil && h.runtime.Active() {
 		h.runtime.SetThinkingEffort(h.effectiveThinkingEffort())
+		h.runtime.SetRoute(h.currentRouteMeta())
 	}
 
 	var transition chat.AutoRouteTransition
@@ -1350,6 +1355,28 @@ func (h *Host) applyTurnRoute(prevMain llm.ResolvedModel, prevTier int, resolved
 	h.lastDisplayedModel = nextKey
 	h.refreshStatus()
 	return transition
+}
+
+func (h *Host) currentRouteMeta() *session.RouteMeta {
+	if h.activeRoute == "" {
+		return nil
+	}
+	return &session.RouteMeta{
+		Name:   h.activeRoute,
+		Reason: h.activeRouteReason,
+		Tier:   h.routeState.ActiveTier,
+	}
+}
+
+func (h *Host) backgroundTurnRouteMeta() *session.RouteMeta {
+	if h.activeRoute == "" {
+		return nil
+	}
+	return &session.RouteMeta{
+		Name:   h.activeRoute,
+		Reason: "background",
+		Tier:   h.routeState.ActiveTier,
+	}
 }
 
 func (h *Host) finishStreaming(stopErr error, result core.Result) {
