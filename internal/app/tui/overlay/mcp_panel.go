@@ -226,6 +226,7 @@ func (p *MCPPanel) startEdit(srv MCPServerEntry) {
 	p.editingScope = srv.Scope
 	p.addSel = 0
 	p.addScroll = 0
+	p.addRowMap = nil
 	p.addName = []rune(srv.Name)
 
 	p.addTransport = 0
@@ -509,11 +510,19 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 	}
 
 	if k.Code == term.KeyTab {
+		if p.activeTab == 1 && p.editingName != "" {
+			p.clearStatusSilent()
+			count := p.addRowCount()
+			if k.Mod.Has(term.ModShift) {
+				p.addSel = (p.addSel - 1 + count) % count
+			} else {
+				p.addSel = (p.addSel + 1) % count
+			}
+			p.Changed()
+			return true
+		}
 		p.clearConfirm()
 		p.clearStatusSilent()
-		if p.activeTab == 1 && p.editingName != "" {
-			p.resetAddForm()
-		}
 		if k.Mod.Has(term.ModShift) {
 			p.activeTab = (p.activeTab - 1 + len(mcpPanelTabs)) % len(mcpPanelTabs)
 		} else {
@@ -1662,7 +1671,7 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 			surfaceSpan{text: submitLabel, style: th.Style().Fg(th.Focus).Bold()},
 		)
 	} else {
-		submitRow = "  " + th.Style().Fg(th.Focus).Render(submitLabel)
+		submitRow = ansi.Truncate("  "+th.Style().Fg(th.Focus).Render(submitLabel), innerW, "…")
 	}
 
 	type formRow struct {

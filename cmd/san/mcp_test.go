@@ -159,6 +159,18 @@ func TestMCPAddAndListCLI(t *testing.T) {
 	if err := runAddJSON("bad-url", `{"type":"http","url":"ftp://bad"}`); err == nil {
 		t.Fatal("expected invalid URL in add-json to fail validation")
 	}
+	if err := runAddJSON("upper-bad", `{"type":"HTTP","url":"ftp://bad"}`); err == nil {
+		t.Fatal("expected uppercase HTTP with invalid URL to fail validation")
+	}
+	if err := runAddJSON("upper-ok", `{"type":"HTTP","url":"https://upper.example.com/mcp"}`); err != nil {
+		t.Fatalf("expected uppercase HTTP with valid URL to succeed: %v", err)
+	}
+	if got := func() mcp.ServerConfig {
+		cfgs, _ := mcp.NewConfigLoader(proj).LoadAll()
+		return cfgs["upper-ok"]
+	}(); got.Type != mcp.TransportHTTP {
+		t.Fatalf("expected normalized type 'http', got %q", got.Type)
+	}
 
 	loader := mcp.NewConfigLoader(proj)
 	configs, err := loader.LoadAll()

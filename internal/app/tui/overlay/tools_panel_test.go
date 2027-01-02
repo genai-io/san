@@ -403,6 +403,15 @@ func TestMCPPanelEnvHeadersAndEdit(t *testing.T) {
 	if strings.Contains(editOut, "SERVERS") {
 		t.Fatalf("Edit breadcrumb view should hide tab strip:\n%s", editOut)
 	}
+	// Tab in Edit breadcrumb mode navigates form fields without discarding edits.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if !panel.IsEditing() || panel.addSel != 1 {
+		t.Fatalf("Tab in edit mode should advance field without leaving edit (editing=%v addSel=%d)", panel.IsEditing(), panel.addSel)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift})
+	if !panel.IsEditing() || panel.addSel != 0 {
+		t.Fatalf("Shift+Tab in edit mode should move back (editing=%v addSel=%d)", panel.IsEditing(), panel.addSel)
+	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if cancelled || panel.IsEditing() || panel.ActiveTab() != 0 {
 		t.Fatalf("Esc in edit mode should return to Servers tab (cancelled=%v editing=%v tab=%d)", cancelled, panel.IsEditing(), panel.ActiveTab())

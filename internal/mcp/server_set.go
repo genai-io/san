@@ -347,6 +347,7 @@ func (r *ServerSet) UpdateServer(oldName string, oldScope Scope, newName string,
 		stale = append(stale, client)
 		delete(r.clients, newName)
 	}
+	delete(r.connectErr, newName)
 	config.Name = newName
 	config.Scope = newScope
 	r.configs[newName] = config

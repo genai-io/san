@@ -74,15 +74,6 @@ func ApplyServerEdit(reg *ServerSet, info *EditInfo) error {
 	return nil
 }
 
-// ParseScope converts a string scope name to the MCP scope constant.
-func ParseScope(s string) Scope {
-	scope, err := ParseScopeStrict(s)
-	if err != nil {
-		return ScopeLocal
-	}
-	return scope
-}
-
 // ParseScopeStrict validates and converts a scope name to its Scope constant.
 func ParseScopeStrict(s string) (Scope, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -128,20 +119,6 @@ func ValidateServerName(name string) error {
 		}
 	}
 	return nil
-}
-
-// ParseKeyValues parses key=value or key:value pairs.
-func ParseKeyValues(items []string, sep string) map[string]string {
-	if len(items) == 0 {
-		return nil
-	}
-	result := make(map[string]string, len(items))
-	for _, item := range items {
-		if key, value, ok := strings.Cut(item, sep); ok {
-			result[strings.TrimSpace(key)] = strings.TrimSpace(value)
-		}
-	}
-	return result
 }
 
 // ParseEnvPairs validates and parses KEY=value environment variable entries.
@@ -216,8 +193,8 @@ func ParseHeaderEntry(raw string) (string, string, error) {
 
 // ValidateServerConfig validates a ServerConfig (e.g., from add-json).
 func ValidateServerConfig(cfg ServerConfig) error {
-	transport := cfg.GetType()
-	if _, err := ParseTransport(string(transport)); err != nil {
+	transport, err := ParseTransport(string(cfg.GetType()))
+	if err != nil {
 		return err
 	}
 	switch transport {

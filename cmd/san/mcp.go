@@ -176,6 +176,13 @@ Example:
 			if err := json.Unmarshal([]byte(jsonStr), &config); err != nil {
 				return fmt.Errorf("invalid JSON: %w", err)
 			}
+			if config.Type != "" {
+				normalized, err := mcp.ParseTransport(string(config.Type))
+				if err != nil {
+					return fmt.Errorf("invalid config: %w", err)
+				}
+				config.Type = normalized
+			}
 			if err := mcp.ValidateServerConfig(config); err != nil {
 				return fmt.Errorf("invalid config: %w", err)
 			}
