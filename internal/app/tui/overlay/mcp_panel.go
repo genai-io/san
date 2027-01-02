@@ -2,8 +2,10 @@ package overlay
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/tui-go"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/term"
@@ -38,16 +40,27 @@ type MCPServerEntry struct {
 	Error        bool
 	Removable    bool
 	Capabilities []MCPCapabilityItem
-}
 
-// MCPAddRequest holds validated fields submitted from the Add tab of MCPPanel.
-type MCPAddRequest struct {
-	Name      string
-	Transport string // "stdio", "http", "sse"
+	Transport string
 	Command   string
 	Args      []string
+	Env       map[string]string
 	URL       string
-	Scope     string // "project", "local", "user"
+	Headers   map[string]string
+}
+
+// MCPAddRequest holds validated fields submitted from the Add/Edit form of MCPPanel.
+type MCPAddRequest struct {
+	Name          string
+	OriginalName  string
+	OriginalScope string
+	Transport     string // "stdio", "http", "sse"
+	Command       string
+	Args          []string
+	Env           map[string]string
+	URL           string
+	Headers       map[string]string
+	Scope         string // "project", "local", "user"
 }
 
 // MCPData is the snapshot rendered by MCPPanel.
@@ -64,19 +77,22 @@ type MCPCallbacks struct {
 	OnDisconnect func(srv MCPServerEntry)
 	OnRemove     func(srv MCPServerEntry)
 	OnAdd        func(req MCPAddRequest) error
+	OnEdit       func(req MCPAddRequest) error
 	OnCancel     func()
 }
+
+type mcpAddFieldKind int
 
 const (
 	mcpCardMaxHeightPct = 88
 	mcpCardMaxBodyRows  = 18
 
-	mcpAddFieldName      = 0
-	mcpAddFieldTransport = 1
-	mcpAddFieldTarget    = 2
-	mcpAddFieldScope     = 3
-	mcpAddFieldSubmit    = 4
-	mcpAddFieldCount     = 5
+	mcpAddKindName mcpAddFieldKind = iota
+	mcpAddKindTransport
+	mcpAddKindTarget
+	mcpAddKindKV
+	mcpAddKindScope
+	mcpAddKindSubmit
 )
 
 var (
@@ -114,8 +130,13 @@ type MCPPanel struct {
 	addScroll    int
 	addName      []rune
 	addTransport int
-	addTarget    []rune
+	addCommand   []rune
+	addURL       []rune
+	addEnv       [][]rune
+	addHeaders   [][]rune
 	addScope     int
+	editingName  string
+	editingScope string
 
 	detailID     string
 	detailSel    int
@@ -130,8 +151,10 @@ type MCPPanel struct {
 
 func NewMCPPanel(data MCPData, cb MCPCallbacks) *MCPPanel {
 	p := &MCPPanel{
-		data: data,
-		cb:   cb,
+		data:       data,
+		cb:         cb,
+		addEnv:     [][]rune{nil},
+		addHeaders: [][]rune{nil},
 	}
 	p.applyFilter()
 	p.clampSelection()
@@ -142,6 +165,145 @@ func (p *MCPPanel) Focused() bool     { return p.focused }
 func (p *MCPPanel) SetFocused(f bool) { p.focused = f; p.Changed() }
 func (p *MCPPanel) ActiveTab() int    { return p.activeTab }
 func (p *MCPPanel) InDetail() bool    { return p.detailID != "" }
+func (p *MCPPanel) IsEditing() bool   { return p.editingName != "" }
+
+func (p *MCPPanel) OpenAdd() {
+	p.clearConfirm()
+	p.clearStatusSilent()
+	p.detailID = ""
+	p.resetAddForm()
+	p.activeTab = 1
+	p.Changed()
+}
+
+func (p *MCPPanel) OpenEdit(id string) bool {
+	for _, s := range p.data.Servers {
+		if s.ID == id {
+			p.startEdit(s)
+			return true
+		}
+	}
+	return false
+}
+
+func (p *MCPPanel) resetAddForm() {
+	p.editingName = ""
+	p.editingScope = ""
+	p.addSel = 0
+	p.addScroll = 0
+	p.addName = nil
+	p.addTransport = 0
+	p.addCommand = nil
+	p.addURL = nil
+	p.addEnv = [][]rune{nil}
+	p.addHeaders = [][]rune{nil}
+	p.addScope = 0
+}
+
+func (p *MCPPanel) addTargetBuf() *[]rune {
+	if mcpAddTransports[p.addTransport] == "stdio" {
+		return &p.addCommand
+	}
+	return &p.addURL
+}
+
+func (p *MCPPanel) startEdit(srv MCPServerEntry) {
+	if !srv.Removable {
+		p.clearConfirm()
+		p.SetStatus(fmt.Sprintf("%s is managed by a plugin (disable via /plugin)", srv.Name), true)
+		return
+	}
+	p.clearConfirm()
+	p.clearStatusSilent()
+	p.detailID = ""
+	p.detailSel = 0
+	p.detailScroll = 0
+	p.detailRowMap = nil
+
+	p.editingName = srv.Name
+	p.editingScope = srv.Scope
+	p.addSel = 0
+	p.addScroll = 0
+	p.addName = []rune(srv.Name)
+
+	p.addTransport = 0
+	transport := srv.Transport
+	if transport == "" && srv.URL != "" {
+		transport = "http"
+	}
+	for i, t := range mcpAddTransports {
+		if t == transport {
+			p.addTransport = i
+			break
+		}
+	}
+
+	p.addCommand = []rune(mcp.FormatCommandArgs(srv.Command, srv.Args))
+	p.addURL = []rune(srv.URL)
+
+	p.addEnv = mapToKVRows(srv.Env, "=")
+	p.addHeaders = mapToKVRows(srv.Headers, ": ")
+
+	p.addScope = 0
+	for i, sc := range mcpAddScopes {
+		if sc == srv.Scope {
+			p.addScope = i
+			break
+		}
+	}
+
+	p.activeTab = 1
+	p.Changed()
+}
+
+func (p *MCPPanel) addKVRows() *[][]rune {
+	if mcpAddTransports[p.addTransport] == "stdio" {
+		if len(p.addEnv) == 0 {
+			p.addEnv = [][]rune{nil}
+		}
+		return &p.addEnv
+	}
+	if len(p.addHeaders) == 0 {
+		p.addHeaders = [][]rune{nil}
+	}
+	return &p.addHeaders
+}
+
+func (p *MCPPanel) addRowCount() int {
+	return 5 + len(*p.addKVRows())
+}
+
+func (p *MCPPanel) addSubmitIdx() int {
+	return 4 + len(*p.addKVRows())
+}
+
+func (p *MCPPanel) addRowKind(idx int) (mcpAddFieldKind, int) {
+	n := len(*p.addKVRows())
+	switch {
+	case idx == 0:
+		return mcpAddKindName, -1
+	case idx == 1:
+		return mcpAddKindTransport, -1
+	case idx == 2:
+		return mcpAddKindTarget, -1
+	case idx >= 3 && idx < 3+n:
+		return mcpAddKindKV, idx - 3
+	case idx == 3+n:
+		return mcpAddKindScope, -1
+	default:
+		return mcpAddKindSubmit, -1
+	}
+}
+
+func (p *MCPPanel) clampAddSel() {
+	count := p.addRowCount()
+	if p.addSel < 0 {
+		p.addSel = 0
+	}
+	if p.addSel >= count {
+		p.addSel = count - 1
+	}
+}
 
 func (p *MCPPanel) detailServer() (MCPServerEntry, bool) {
 	if p.detailID == "" {
@@ -319,6 +481,13 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 			p.closeDetail()
 			return true
 		}
+		if p.activeTab == 1 && p.editingName != "" {
+			p.clearStatusSilent()
+			p.resetAddForm()
+			p.activeTab = 0
+			p.Changed()
+			return true
+		}
 		if p.activeTab == 0 && len(p.query) > 0 {
 			p.clearStatusSilent()
 			p.query = nil
@@ -340,6 +509,9 @@ func (p *MCPPanel) HandleKey(k term.KeyEvent) bool {
 	if k.Code == term.KeyTab {
 		p.clearConfirm()
 		p.clearStatusSilent()
+		if p.activeTab == 1 && p.editingName != "" {
+			p.resetAddForm()
+		}
 		if k.Mod.Has(term.ModShift) {
 			p.activeTab = (p.activeTab - 1 + len(mcpPanelTabs)) % len(mcpPanelTabs)
 		} else {
@@ -406,6 +578,9 @@ func (p *MCPPanel) handleDetailKey(k term.KeyEvent) bool {
 				if p.cb.OnDisconnect != nil {
 					p.cb.OnDisconnect(srv)
 				}
+			case 'e', 'E':
+				p.startEdit(srv)
+				return true
 			case 'x', 'X':
 				if !srv.Removable {
 					p.clearConfirm()
@@ -505,6 +680,12 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 				if p.cb.OnDisconnect != nil {
 					p.cb.OnDisconnect(srv)
 				}
+			case 'e', 'E':
+				if total == 0 {
+					return true
+				}
+				p.startEdit(p.filtered[p.sel])
+				return true
 			case 'x', 'X':
 				if total == 0 {
 					return true
@@ -540,6 +721,50 @@ func (p *MCPPanel) handleServersKey(k term.KeyEvent) bool {
 }
 
 func (p *MCPPanel) HandlePaste(ev term.PasteEvent) bool {
+	if p.detailID != "" {
+		return true
+	}
+	if p.activeTab == 1 {
+		kind, kvIdx := p.addRowKind(p.addSel)
+		if kind == mcpAddKindKV {
+			normalized := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(ev.Text)
+			rawLines := strings.Split(normalized, "\n")
+			var lines []string
+			for _, l := range rawLines {
+				if trimmed := strings.TrimSpace(l); trimmed != "" {
+					lines = append(lines, trimmed)
+				}
+			}
+			if len(lines) == 0 {
+				return true
+			}
+			p.clearConfirm()
+			p.clearStatusSilent()
+			rows := p.addKVRows()
+			if len(lines) == 1 {
+				(*rows)[kvIdx] = append((*rows)[kvIdx], []rune(lines[0])...)
+				p.Changed()
+				return true
+			}
+			curEmpty := strings.TrimSpace(string((*rows)[kvIdx])) == ""
+			insertAt := kvIdx + 1
+			startLine := 0
+			if curEmpty {
+				(*rows)[kvIdx] = []rune(lines[0])
+				startLine = 1
+			}
+			extra := make([][]rune, 0, len(lines)-startLine)
+			for _, l := range lines[startLine:] {
+				extra = append(extra, []rune(l))
+			}
+			tail := append([][]rune(nil), (*rows)[insertAt:]...)
+			*rows = append(append((*rows)[:insertAt], extra...), tail...)
+			p.addSel = 3 + insertAt + len(extra) - 1
+			p.Changed()
+			return true
+		}
+	}
+
 	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(ev.Text))
 	if clean == "" {
 		return true
@@ -554,62 +779,94 @@ func (p *MCPPanel) HandlePaste(ev term.PasteEvent) bool {
 		p.Changed()
 		return true
 	}
-	switch p.addSel {
-	case mcpAddFieldName:
+	kind, _ := p.addRowKind(p.addSel)
+	switch kind {
+	case mcpAddKindName:
 		for _, r := range clean {
 			if r != ' ' && r != '\t' {
 				p.addName = append(p.addName, r)
 			}
 		}
 		p.Changed()
-	case mcpAddFieldTarget:
-		p.addTarget = append(p.addTarget, []rune(clean)...)
+	case mcpAddKindTarget:
+		buf := p.addTargetBuf()
+		*buf = append(*buf, []rune(clean)...)
 		p.Changed()
 	}
 	return true
 }
 
 func (p *MCPPanel) handleAddKey(k term.KeyEvent) bool {
+	count := p.addRowCount()
+	kind, kvIdx := p.addRowKind(p.addSel)
 	switch k.Code {
 	case term.KeyUp:
 		p.clearStatusSilent()
-		p.addSel = (p.addSel - 1 + mcpAddFieldCount) % mcpAddFieldCount
+		p.addSel = (p.addSel - 1 + count) % count
 		p.Changed()
 	case term.KeyDown:
 		p.clearStatusSilent()
-		p.addSel = (p.addSel + 1) % mcpAddFieldCount
+		p.addSel = (p.addSel + 1) % count
 		p.Changed()
 	case term.KeyLeft:
 		p.stepAddSelector(-1)
 	case term.KeyRight:
 		p.stepAddSelector(1)
 	case term.KeyEnter:
-		switch p.addSel {
-		case mcpAddFieldName:
-			p.addSel = mcpAddFieldTarget
+		switch kind {
+		case mcpAddKindName:
+			p.addSel = 2
 			p.clearStatusSilent()
 			p.Changed()
-		case mcpAddFieldTransport, mcpAddFieldScope:
+		case mcpAddKindTransport, mcpAddKindScope:
 			p.stepAddSelector(1)
-		case mcpAddFieldTarget:
-			p.addSel = mcpAddFieldSubmit
+		case mcpAddKindTarget:
+			p.addSel = p.addSubmitIdx()
 			p.clearStatusSilent()
 			p.Changed()
-		case mcpAddFieldSubmit:
+		case mcpAddKindKV:
+			rows := p.addKVRows()
+			p.clearStatusSilent()
+			if strings.TrimSpace(string((*rows)[kvIdx])) == "" {
+				p.addSel = p.addSubmitIdx()
+			} else if kvIdx+1 < len(*rows) {
+				p.addSel++
+			} else {
+				*rows = append(*rows, nil)
+				p.addSel++
+			}
+			p.Changed()
+		case mcpAddKindSubmit:
 			p.submitAdd()
 		}
 	case term.KeyBackspace:
-		switch p.addSel {
-		case mcpAddFieldName:
+		switch kind {
+		case mcpAddKindName:
 			if len(p.addName) > 0 {
 				p.clearStatusSilent()
 				p.addName = p.addName[:len(p.addName)-1]
 				p.Changed()
 			}
-		case mcpAddFieldTarget:
-			if len(p.addTarget) > 0 {
+		case mcpAddKindTarget:
+			buf := p.addTargetBuf()
+			if len(*buf) > 0 {
 				p.clearStatusSilent()
-				p.addTarget = p.addTarget[:len(p.addTarget)-1]
+				*buf = (*buf)[:len(*buf)-1]
+				p.Changed()
+			}
+		case mcpAddKindKV:
+			rows := p.addKVRows()
+			if len((*rows)[kvIdx]) > 0 {
+				p.clearStatusSilent()
+				(*rows)[kvIdx] = (*rows)[kvIdx][:len((*rows)[kvIdx])-1]
+				p.Changed()
+			} else if len(*rows) > 1 {
+				p.clearStatusSilent()
+				*rows = append((*rows)[:kvIdx], (*rows)[kvIdx+1:]...)
+				if kvIdx > 0 {
+					p.addSel--
+				}
+				p.clampAddSel()
 				p.Changed()
 			}
 		}
@@ -620,37 +877,48 @@ func (p *MCPPanel) handleAddKey(k term.KeyEvent) bool {
 				p.submitAdd()
 			case 'u', 'U':
 				p.clearStatusSilent()
-				if p.addSel == mcpAddFieldName {
+				switch kind {
+				case mcpAddKindName:
 					p.addName = nil
 					p.Changed()
-				} else if p.addSel == mcpAddFieldTarget {
-					p.addTarget = nil
+				case mcpAddKindTarget:
+					*p.addTargetBuf() = nil
+					p.Changed()
+				case mcpAddKindKV:
+					rows := p.addKVRows()
+					(*rows)[kvIdx] = nil
 					p.Changed()
 				}
 			}
 			return true
 		}
 		if k.Rune == ' ' {
-			switch p.addSel {
-			case mcpAddFieldTransport, mcpAddFieldScope:
+			switch kind {
+			case mcpAddKindTransport, mcpAddKindScope:
 				p.stepAddSelector(1)
 				return true
-			case mcpAddFieldSubmit:
+			case mcpAddKindSubmit:
 				p.submitAdd()
 				return true
 			}
 		}
 		if !k.Mod.Has(term.ModAlt) && k.Rune >= 32 && k.Rune != 127 {
-			switch p.addSel {
-			case mcpAddFieldName:
+			switch kind {
+			case mcpAddKindName:
 				if k.Rune != ' ' {
 					p.clearStatusSilent()
 					p.addName = append(p.addName, k.Rune)
 					p.Changed()
 				}
-			case mcpAddFieldTarget:
+			case mcpAddKindTarget:
 				p.clearStatusSilent()
-				p.addTarget = append(p.addTarget, k.Rune)
+				buf := p.addTargetBuf()
+				*buf = append(*buf, k.Rune)
+				p.Changed()
+			case mcpAddKindKV:
+				p.clearStatusSilent()
+				rows := p.addKVRows()
+				(*rows)[kvIdx] = append((*rows)[kvIdx], k.Rune)
 				p.Changed()
 			}
 		}
@@ -659,12 +927,14 @@ func (p *MCPPanel) handleAddKey(k term.KeyEvent) bool {
 }
 
 func (p *MCPPanel) stepAddSelector(dir int) {
-	switch p.addSel {
-	case mcpAddFieldTransport:
+	kind, _ := p.addRowKind(p.addSel)
+	switch kind {
+	case mcpAddKindTransport:
 		p.clearStatusSilent()
 		p.addTransport = (p.addTransport + dir + len(mcpAddTransports)) % len(mcpAddTransports)
+		p.clampAddSel()
 		p.Changed()
-	case mcpAddFieldScope:
+	case mcpAddKindScope:
 		p.clearStatusSilent()
 		p.addScope = (p.addScope + dir + len(mcpAddScopes)) % len(mcpAddScopes)
 		p.Changed()
@@ -673,130 +943,122 @@ func (p *MCPPanel) stepAddSelector(dir int) {
 
 func (p *MCPPanel) submitAdd() {
 	name := strings.TrimSpace(string(p.addName))
-	if name == "" {
-		p.addSel = mcpAddFieldName
-		p.SetStatus("Server name is required", true)
-		return
-	}
-	if !isValidMCPServerName(name) {
-		p.addSel = mcpAddFieldName
-		p.SetStatus("Server name must use letters, digits, '-' or '_' (no '__')", true)
+	if err := mcp.ValidateServerName(name); err != nil {
+		p.addSel = 0
+		p.SetStatus(err.Error(), true)
 		return
 	}
 	transport := mcpAddTransports[p.addTransport]
-	target := strings.TrimSpace(string(p.addTarget))
+	target := strings.TrimSpace(string(*p.addTargetBuf()))
 	req := MCPAddRequest{
-		Name:      name,
-		Transport: transport,
-		Scope:     mcpAddScopes[p.addScope],
+		Name:          name,
+		OriginalName:  p.editingName,
+		OriginalScope: p.editingScope,
+		Transport:     transport,
+		Scope:         mcpAddScopes[p.addScope],
 	}
 	if transport == "stdio" {
-		parts, err := splitCommandArgs(target)
+		parts, err := mcp.SplitShellArgs(target)
 		if err != nil {
-			p.addSel = mcpAddFieldTarget
+			p.addSel = 2
 			p.SetStatus(err.Error(), true)
 			return
 		}
 		if len(parts) == 0 {
-			p.addSel = mcpAddFieldTarget
+			p.addSel = 2
 			p.SetStatus("Command is required (e.g. npx -y @modelcontextprotocol/server-filesystem .)", true)
 			return
 		}
 		req.Command = parts[0]
 		req.Args = parts[1:]
+
+		env := make(map[string]string)
+		for i, row := range p.addEnv {
+			raw := string(row)
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			k, v, err := mcp.ParseEnvEntry(raw)
+			if err != nil {
+				p.addSel = 3 + i
+				p.SetStatus(err.Error(), true)
+				return
+			}
+			env[k] = v
+		}
+		if len(env) > 0 {
+			req.Env = env
+		}
 	} else {
 		if target == "" {
-			p.addSel = mcpAddFieldTarget
+			p.addSel = 2
 			p.SetStatus("Server URL is required (e.g. https://example.com/mcp)", true)
 			return
 		}
 		if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
-			p.addSel = mcpAddFieldTarget
+			p.addSel = 2
 			p.SetStatus("URL must start with http:// or https://", true)
 			return
 		}
 		req.URL = target
+
+		headers := make(map[string]string)
+		for i, row := range p.addHeaders {
+			raw := string(row)
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			k, v, err := mcp.ParseHeaderEntry(raw)
+			if err != nil {
+				p.addSel = 3 + i
+				p.SetStatus(err.Error(), true)
+				return
+			}
+			headers[k] = v
+		}
+		if len(headers) > 0 {
+			req.Headers = headers
+		}
 	}
-	if p.cb.OnAdd == nil {
+
+	saveFn := p.cb.OnAdd
+	if p.editingName != "" && p.cb.OnEdit != nil {
+		saveFn = p.cb.OnEdit
+	}
+	if saveFn == nil {
 		return
 	}
-	if err := p.cb.OnAdd(req); err != nil {
+	if err := saveFn(req); err != nil {
 		p.SetStatus(err.Error(), true)
 		return
 	}
-	p.addName = nil
-	p.addTarget = nil
-	p.addSel = mcpAddFieldName
+	p.resetAddForm()
 	p.activeTab = 0
 	p.Changed()
 }
 
-func isValidMCPServerName(name string) bool {
-	if name == "" || strings.Contains(name, "__") {
-		return false
+func sortedMapKeys(m map[string]string) []string {
+	if len(m) == 0 {
+		return nil
 	}
-	for _, r := range name {
-		isAlpha := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		isDigit := r >= '0' && r <= '9'
-		if !isAlpha && !isDigit && r != '-' && r != '_' {
-			return false
-		}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	return true
+	sort.Strings(keys)
+	return keys
 }
 
-func splitCommandArgs(raw string) ([]string, error) {
-	var args []string
-	var cur strings.Builder
-	var quote rune
-	escaped := false
-	inToken := false
-	for _, r := range raw {
-		if escaped {
-			cur.WriteRune(r)
-			escaped = false
-			inToken = true
-			continue
-		}
-		if r == '\\' && quote != '\'' {
-			escaped = true
-			inToken = true
-			continue
-		}
-		if quote != 0 {
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-			inToken = true
-			continue
-		}
-		switch r {
-		case '"', '\'':
-			quote = r
-			inToken = true
-		case ' ', '\t':
-			if inToken {
-				args = append(args, cur.String())
-				cur.Reset()
-				inToken = false
-			}
-		default:
-			cur.WriteRune(r)
-			inToken = true
-		}
+func mapToKVRows(m map[string]string, sep string) [][]rune {
+	keys := sortedMapKeys(m)
+	if len(keys) == 0 {
+		return [][]rune{nil}
 	}
-	if quote != 0 {
-		return nil, fmt.Errorf("unterminated quote in command")
+	rows := make([][]rune, 0, len(keys))
+	for _, k := range keys {
+		rows = append(rows, []rune(k+sep+m[k]))
 	}
-	if escaped {
-		cur.WriteRune('\\')
-	}
-	if inToken {
-		args = append(args, cur.String())
-	}
-	return args, nil
+	return rows
 }
 
 func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
@@ -842,10 +1104,11 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			p.Changed()
 		} else if p.activeTab == 1 {
 			p.clearStatusSilent()
+			count := p.addRowCount()
 			if e.WheelDelta < 0 {
 				p.addSel = max(0, p.addSel-1)
 			} else {
-				p.addSel = min(mcpAddFieldCount-1, p.addSel+1)
+				p.addSel = min(count-1, p.addSel+1)
 			}
 			p.Changed()
 		}
@@ -856,6 +1119,9 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 			for i, sp := range p.tabSpans {
 				if e.X >= sp.StartX && e.X < sp.EndX {
 					if p.activeTab != i {
+						if p.activeTab == 1 && p.editingName != "" {
+							p.resetAddForm()
+						}
 						p.activeTab = i
 						p.clearConfirm()
 						p.clearStatusSilent()
@@ -890,12 +1156,13 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 		}
 		if p.activeTab == 1 && rel >= 0 && rel < p.visibleRows {
 			idx := p.addScroll + rel
-			if idx >= 0 && idx < mcpAddFieldCount {
+			if idx >= 0 && idx < p.addRowCount() {
 				if p.addSel == idx {
-					switch idx {
-					case mcpAddFieldTransport, mcpAddFieldScope:
+					kind, _ := p.addRowKind(idx)
+					switch kind {
+					case mcpAddKindTransport, mcpAddKindScope:
 						p.stepAddSelector(1)
-					case mcpAddFieldSubmit:
+					case mcpAddKindSubmit:
 						p.submitAdd()
 					}
 				} else {
@@ -1103,7 +1370,7 @@ func (p *MCPPanel) renderServersTab(ctx tui.RenderContext, cols, innerW int, th 
 			parts = append(parts, "Enter connect", "→ inspect")
 		}
 		if sel.Removable {
-			parts = append(parts, "Ctrl+X remove")
+			parts = append(parts, "Ctrl+E edit", "Ctrl+X remove")
 		}
 		parts = append(parts, "Tab Add", "Esc close")
 		hints = strings.Join(parts, " · ")
@@ -1142,16 +1409,19 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 	transport := mcpAddTransports[p.addTransport]
 	scopeKey := mcpAddScopes[p.addScope]
 	scopeLabel := mcpAddScopeLabels[scopeKey]
+	kvRows := *p.addKVRows()
+	editing := p.editingName != ""
 
 	var line1, line2 string
-	switch p.addSel {
-	case mcpAddFieldName:
+	kind, _ := p.addRowKind(p.addSel)
+	switch kind {
+	case mcpAddKindName:
 		line1 = "Unique server identifier used in mcp.json and mcp__<name>__* tool names."
 		line2 = "Example: github, filesystem, linear"
-	case mcpAddFieldTransport:
+	case mcpAddKindTransport:
 		line1 = "Transport protocol used to talk to the MCP server (←/→ to switch)."
 		line2 = "stdio runs a local subprocess; http / sse connects to a remote endpoint."
-	case mcpAddFieldTarget:
+	case mcpAddKindTarget:
 		if transport == "stdio" {
 			line1 = "Command and arguments to launch the local stdio MCP server."
 			line2 = "Example: npx -y @modelcontextprotocol/server-filesystem ."
@@ -1159,11 +1429,23 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 			line1 = "Remote MCP server endpoint URL (http:// or https://)."
 			line2 = "Example: https://api.githubcopilot.com/mcp/"
 		}
-	case mcpAddFieldScope:
+	case mcpAddKindKV:
+		if transport == "stdio" {
+			line1 = "Environment variables for stdio subprocess (KEY=value · supports ${VAR} / ${VAR:-default})."
+			line2 = "Enter adds another row · Backspace on empty removes · paste multi-line KEY=value"
+		} else {
+			line1 = "HTTP headers sent on every request (Key: Value · supports ${VAR} / ${VAR:-default})."
+			line2 = "Enter adds another row · Backspace on empty removes · paste multi-line Key: Value"
+		}
+	case mcpAddKindScope:
 		line1 = "Where to save this server configuration (←/→ to switch)."
-		line2 = "project: .san/mcp.json · local: .san/mcp.local.json · user: ~/.san/mcp.json"
-	case mcpAddFieldSubmit:
-		line1 = "Save the server configuration and connect immediately."
+		line2 = "project: .san/mcp.json (shared) · local: .san/mcp.local.json (git-ignored) · user: ~/.san/mcp.json"
+	case mcpAddKindSubmit:
+		if editing {
+			line1 = "Save the updated server configuration and reconnect immediately."
+		} else {
+			line1 = "Save the server configuration and connect immediately."
+		}
 		line2 = "Press Enter (or Ctrl+S from any field) to save & connect."
 	}
 	footer := buildMCPDetailFooter(th, line1, line2, false, innerW)
@@ -1179,9 +1461,13 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 
 	targetLabel := "Command"
 	targetPlaceholder := "npx -y @modelcontextprotocol/server-filesystem ."
+	kvLabel := "Env"
+	kvPlaceholder := "KEY=value (optional · Enter adds another)"
 	if transport != "stdio" {
 		targetLabel = "URL"
 		targetPlaceholder = "https://api.githubcopilot.com/mcp/"
+		kvLabel = "Headers"
+		kvPlaceholder = "Authorization: Bearer … (optional · Enter adds another)"
 	}
 
 	const labelW = 13
@@ -1244,24 +1530,46 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		return ansi.Truncate("  "+th.Fg(th.Muted, lbl)+"    "+th.Fg(th.Text, valText), innerW, "…")
 	}
 
+	submitIdx := p.addSubmitIdx()
+	submitLabel := "+ Save & Connect"
+	if editing {
+		submitLabel = "✓ Save & Reconnect"
+	}
 	var submitRow string
-	if p.addSel == mcpAddFieldSubmit {
+	if p.addSel == submitIdx {
 		submitRow = renderSurfaceRow(th, innerW,
 			surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
 			surfaceSpan{text: " ", style: th.Style()},
-			surfaceSpan{text: "+ Save & Connect", style: th.Style().Fg(th.Focus).Bold()},
+			surfaceSpan{text: submitLabel, style: th.Style().Fg(th.Focus).Bold()},
 		)
 	} else {
-		submitRow = "  " + th.Style().Fg(th.Focus).Render("+ Save & Connect")
+		submitRow = "  " + th.Style().Fg(th.Focus).Render(submitLabel)
 	}
 
-	allRows := []string{
-		renderTextField(mcpAddFieldName, "Name", string(p.addName), "e.g. github, filesystem"),
-		renderSelectorField(mcpAddFieldTransport, "Transport", transport),
-		renderTextField(mcpAddFieldTarget, targetLabel, string(p.addTarget), targetPlaceholder),
-		renderSelectorField(mcpAddFieldScope, "Scope", scopeLabel),
-		submitRow,
+	allRows := make([]string, 0, 5+len(kvRows))
+	allRows = append(allRows,
+		renderTextField(0, "Name", string(p.addName), "e.g. github, filesystem"),
+		renderSelectorField(1, "Transport", transport),
+		renderTextField(2, targetLabel, string(*p.addTargetBuf()), targetPlaceholder),
+	)
+	for i, row := range kvRows {
+		lbl := kvLabel
+		ph := kvPlaceholder
+		if i > 0 {
+			lbl = "  ↳"
+			if transport == "stdio" {
+				ph = "KEY=value (Backspace to remove)"
+			} else {
+				ph = "Key: Value (Backspace to remove)"
+			}
+		}
+		allRows = append(allRows, renderTextField(3+i, lbl, string(row), ph))
 	}
+	allRows = append(allRows,
+		renderSelectorField(3+len(kvRows), "Scope", scopeLabel),
+		submitRow,
+	)
+
 	if len(allRows) > addBodyHeight {
 		if p.addSel < p.addScroll {
 			p.addScroll = p.addSel
@@ -1280,10 +1588,17 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 	p.visibleRows = end - p.addScroll
 	body := allRows[p.addScroll:end]
 
+	tagline := "add server to mcp.json"
+	hints := "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Tab Servers · Esc close"
+	if editing {
+		tagline = "edit " + p.editingName
+		hints = "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Esc cancel edit"
+	}
+
 	return RenderCard(ctx, cols, CardFrame{
 		Glyph:         "⬡",
 		Title:         "MCP Servers",
-		Tagline:       "add server to mcp.json",
+		Tagline:       tagline,
 		Tabs:          mcpPanelTabs,
 		ActiveTab:     1,
 		Focused:       p.focused,
@@ -1293,7 +1608,7 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		Footer:        footer,
 		Toast:         p.statusText,
 		ToastErr:      p.statusErr,
-		Hints:         "↑/↓ field · ←/→ switch · Enter next/save · Ctrl+S save · Tab Servers · Esc close",
+		Hints:         hints,
 	})
 }
 
@@ -1457,7 +1772,21 @@ func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th 
 		}
 	}
 
-	listVis := max(1, detailBodyHeight-2)
+	var configMetaParts []string
+	if envKeys := sortedMapKeys(srv.Env); len(envKeys) > 0 {
+		configMetaParts = append(configMetaParts, "Env: "+strings.Join(envKeys, ", "))
+	}
+	if headerKeys := sortedMapKeys(srv.Headers); len(headerKeys) > 0 {
+		configMetaParts = append(configMetaParts, "Headers: "+strings.Join(headerKeys, ", "))
+	}
+	headerLines := []string{summaryLine}
+	if len(configMetaParts) > 0 {
+		metaLine := "  " + th.Fg(th.Dim, strings.Join(configMetaParts, "  ·  "))
+		headerLines = append(headerLines, ansi.Truncate(metaLine, innerW, "…"))
+	}
+	headerLines = append(headerLines, "")
+
+	listVis := max(1, detailBodyHeight-len(headerLines))
 	selRowIdx := -1
 	for idx, r := range rows {
 		if r.capIdx == p.detailSel && p.detailSel >= 0 {
@@ -1485,10 +1814,12 @@ func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th 
 	}
 
 	end := min(len(rows), p.detailScroll+listVis)
-	body := make([]string, 0, 2+(end-p.detailScroll))
-	body = append(body, summaryLine, "")
+	body := make([]string, 0, len(headerLines)+(end-p.detailScroll))
+	body = append(body, headerLines...)
 	p.detailRowMap = make([]int, 0, len(body)+(end-p.detailScroll))
-	p.detailRowMap = append(p.detailRowMap, -1, -1)
+	for range headerLines {
+		p.detailRowMap = append(p.detailRowMap, -1)
+	}
 	for i := p.detailScroll; i < end; i++ {
 		body = append(body, rows[i].text)
 		p.detailRowMap = append(p.detailRowMap, rows[i].capIdx)
@@ -1507,7 +1838,7 @@ func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th 
 		hintParts = append(hintParts, "Enter connect")
 	}
 	if srv.Removable {
-		hintParts = append(hintParts, "Ctrl+X remove")
+		hintParts = append(hintParts, "Ctrl+E edit", "Ctrl+X remove")
 	}
 	hintParts = append(hintParts, "←/Esc back")
 

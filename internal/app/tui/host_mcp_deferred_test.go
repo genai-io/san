@@ -235,6 +235,7 @@ func TestHostMCPPanelUntrustedHintDisconnectConnectingAndDuplicateAdd(t *testing
 	for _, r := range "echo hi" {
 		h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: r})
 	}
+	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})  // Env
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyDown})  // Scope
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRight}) // local
 	h.Engine().DispatchEvent(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
@@ -242,5 +243,61 @@ func TestHostMCPPanelUntrustedHintDisconnectConnectingAndDuplicateAdd(t *testing
 	screen = strings.Join(ht.ScreenLines(), "\n")
 	if !strings.Contains(screen, "already exists") {
 		t.Fatalf("expected duplicate server name rejection in Add tab:\n%s", screen)
+	}
+}
+
+func TestHostMCPSlashAddEditAndGet(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	projectDir := t.TempDir()
+
+	h, ht := newTestHost(t, 120, 34)
+	h.cwd = projectDir
+	serverSet, err := mcp.NewServerSet(projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retire before testing /mcp add so async Connect returns immediately without
+	// dialing network sockets or spawning subprocesses inside t.TempDir().
+	_ = serverSet.Close()
+	h.mcp = serverSet
+
+	// /mcp add with HTTP headers saves full config to local scope.
+	h.Submit(`/mcp add github -t http -s local -H "Authorization: Bearer tok123" -H "X-Org: acme" http://127.0.0.1:1/mcp`)
+	cfg, ok := h.mcp.Config("github")
+	if !ok {
+		t.Fatal("expected github server to be saved via /mcp add")
+	}
+	if cfg.Type != mcp.TransportHTTP || cfg.URL != "http://127.0.0.1:1/mcp" {
+		t.Fatalf("unexpected github config: %+v", cfg)
+	}
+	if cfg.Headers["Authorization"] != "Bearer tok123" || cfg.Headers["X-Org"] != "acme" {
+		t.Fatalf("unexpected github headers: %#v", cfg.Headers)
+	}
+
+	// /mcp get reports transport, scope, URL, and header keys without exposing secret values.
+	h.Submit("/mcp get github")
+	h.Engine().RenderNow()
+	screen := strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "headers=[Authorization, X-Org]") || strings.Contains(screen, "tok123") {
+		t.Fatalf("unexpected /mcp get output:\n%s", screen)
+	}
+
+	// /mcp edit opens the panel in edit mode pre-filled with the server config.
+	h.Submit("/mcp edit github")
+	h.Engine().RenderNow()
+	screen = strings.Join(ht.ScreenLines(), "\n")
+	if !strings.Contains(screen, "edit github") || !strings.Contains(screen, "Authorization: Bearer tok123") {
+		t.Fatalf("expected /mcp edit to open pre-filled edit form:\n%s", screen)
+	}
+	h.dismissOverlay()
+
+	// /mcp add with stdio env vars saves env map cleanly.
+	h.Submit(`/mcp add local-fs -s local -e API_KEY=secret=1 -e DEBUG=true -- echo hello world`)
+	stdioCfg, ok := h.mcp.Config("local-fs")
+	if !ok {
+		t.Fatal("expected local-fs server to be saved via /mcp add")
+	}
+	if stdioCfg.Command != "echo" || len(stdioCfg.Args) != 2 || stdioCfg.Env["API_KEY"] != "secret=1" || stdioCfg.Env["DEBUG"] != "true" {
+		t.Fatalf("unexpected local-fs config: %+v", stdioCfg)
 	}
 }

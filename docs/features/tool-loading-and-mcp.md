@@ -73,11 +73,14 @@ Scripts run ES2023 async JavaScript with three host bindings:
 `/mcp` opens San's standalone **`MCP Servers`** management panel with two fixed-height tabs:
 
 - **`Servers`**: live search (`Type to filter servers...`), aligned `Name` / `Scope` / capability-and-token summary (`tools`, `skills`, `prompts`, `resources`, `~tokens`), rich 2-line detail footer (transport + full command/URL, exposed tools/skills/prompts or exact error), and keyboard actions:
-  - `Enter` (connected) / `→` (any server): expand the server detail view (`⬡ MCP Servers › <server>`) to browse all exposed Tools, Skills, Prompts, Resources, or multi-line errors (`←` / `Esc` returns)
+  - `Enter` (connected) / `→` (any server): expand the server detail view (`⬡ MCP Servers › <server>`) to browse configured `Env`/`Headers` keys and all exposed Tools, Skills, Prompts, Resources, or multi-line errors (`←` / `Esc` returns)
   - `Enter` (disconnected/error) / `Ctrl+R`: connect or reconnect asynchronously
+  - `Ctrl+E`: edit the selected non-plugin server (pre-fills all fields including `Env` / `Headers` and reconnects on save)
   - `Ctrl+D` (twice): disconnect (also cancels an in-flight connection)
   - `Ctrl+X` (twice): remove from `mcp.json` (plugin-managed servers are protected and labeled `plugin`)
-- **`Add`**: interactive form to configure `Name`, `Transport` (`stdio` / `http` / `sse`), `Command` or `URL`, and `Scope` (`project`, `local`, `user`), then save and connect immediately (`Enter` / `Ctrl+S`, with bracketed paste support).
+- **`Add`**: interactive form to configure `Name`, `Transport` (`stdio` / `http` / `sse`), `Command` or `URL`, repeatable `Env` (`KEY=value` for `stdio`) or `Headers` (`Key: Value` for `http`/`sse`, supporting `Enter` to add rows and multi-line paste), and `Scope` (`project`, `local`, `user`), then save and connect immediately (`Enter` / `Ctrl+S`).
+
+You can also configure servers directly via `/mcp add <name> [-t stdio|http|sse] [-s project|local|user] [-e KEY=value]... [-H "Key: Value"]... [-- <cmd> [args...] | <url>]`, `/mcp edit <server>`, `/mcp get <server>`, or the matching `san mcp add` CLI subcommand. `${VAR}` and `${VAR:-default}` placeholders in `command`, `args`, `env`, `url`, and `headers` are expanded at connect time so secrets do not need to be hardcoded into shared `.san/mcp.json` files.
 
 Project `.san/mcp.json` files are gated by workspace trust; if a directory is untrusted, `/mcp` displays an explicit `/trust` hint and blocks writing project-scoped servers until trusted.
 
