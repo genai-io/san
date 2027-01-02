@@ -46,11 +46,13 @@ gate and hooks.
 - `Initialize(Options{CWD, PluginServers})` loads config without connecting;
   worktrees read their own checked-out `.san/mcp.json` without falling back to
   the main checkout, gated by workspace trust.
-- `ConnectAll(ctx)` connects enabled servers; `/mcp` opens the
-  standalone MCP management panel (`Servers` | `Add` with search, connect/reconnect,
-  disconnect, add, and remove), while `/tools` (`Tools` | `Policy`) manages
-  per-tool exposure and loading/execution policy (`Tool loading`,
-  `ToolSearch`, and `ToolScript`).
+- `ConnectAll(ctx)` connects enabled servers (expanding `${VAR}` / `${VAR:-default}`
+  in `command`, `args`, `env`, `url`, and `headers` at connect time without mutating
+  `mcp.json`); `/mcp` opens the standalone MCP management panel (`Servers` | `Add`
+  with search, connect/reconnect, disconnect, add/edit with `Env`/`Headers` KV fields,
+  and remove) and also accepts `/mcp add`, `/mcp edit`, and `/mcp get`, while `/tools`
+  (`Tools` | `Policy`) manages per-tool exposure and loading/execution policy
+  (`Tool loading`, `ToolSearch`, and `ToolScript`).
 - Oversized `mcp__*` outputs (direct or `ToolCall`-proxied) cap at 24 KB in
   `runtime.ToolOutputPolicy` with a lossless structural JSON preview and
   persisted file path.

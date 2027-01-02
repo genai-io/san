@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -917,6 +918,10 @@ func pluralCount(n int, singular, plural string) string {
 }
 
 func (h *Host) openMCPPanel() {
+	h.openMCPPanelWith(false, "")
+}
+
+func (h *Host) openMCPPanelWith(openAdd bool, editID string) {
 	if h.mcp == nil {
 		h.addAnnotation(chat.AnnotationWarning, "MCP service unavailable.")
 		return
@@ -1145,6 +1150,12 @@ func (h *Host) openMCPPanel() {
 				Error:        srv.Error != "",
 				Removable:    removable,
 				Capabilities: capabilities,
+				Transport:    transport,
+				Command:      srv.Config.Command,
+				Args:         append([]string(nil), srv.Config.Args...),
+				Env:          maps.Clone(srv.Config.Env),
+				URL:          srv.Config.URL,
+				Headers:      maps.Clone(srv.Config.Headers),
 			})
 		}
 
@@ -1219,6 +1230,7 @@ func (h *Host) openMCPPanel() {
 
 		if reconnecting {
 			serverSet.Disconnect(name)
+			h.syncMCPTools()
 		}
 		serverSet.SetConnecting(name, true)
 		panel.Reload(build())
@@ -1318,8 +1330,10 @@ func (h *Host) openMCPPanel() {
 				Name:    req.Name,
 				Type:    mcp.TransportType(req.Transport),
 				Command: req.Command,
-				Args:    req.Args,
+				Args:    append([]string(nil), req.Args...),
+				Env:     maps.Clone(req.Env),
 				URL:     req.URL,
+				Headers: maps.Clone(req.Headers),
 				CWD:     h.cwd,
 			}
 			if err := h.mcp.AddServer(req.Name, cfg, scope); err != nil {
@@ -1330,6 +1344,52 @@ func (h *Host) openMCPPanel() {
 			connectServer(req.Name, false)
 			return nil
 		},
+		OnEdit: func(req overlay.MCPAddRequest) error {
+			if h.mcp == nil {
+				return fmt.Errorf("MCP service unavailable")
+			}
+			origName := req.OriginalName
+			if origName == "" {
+				origName = req.Name
+			}
+			if req.Name != origName {
+				if _, exists := h.mcp.Config(req.Name); exists {
+					return fmt.Errorf("server %q already exists (remove it first)", req.Name)
+				}
+			}
+			scope := mcp.ScopeProject
+			switch req.Scope {
+			case string(mcp.ScopeLocal):
+				scope = mcp.ScopeLocal
+			case string(mcp.ScopeUser):
+				scope = mcp.ScopeUser
+			}
+			if scope == mcp.ScopeProject && h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+				return fmt.Errorf("workspace is untrusted — run /trust first or choose local/user scope")
+			}
+			origScope := mcp.Scope(req.OriginalScope)
+			cfg := mcp.ServerConfig{
+				Name:    req.Name,
+				Type:    mcp.TransportType(req.Transport),
+				Command: req.Command,
+				Args:    append([]string(nil), req.Args...),
+				Env:     maps.Clone(req.Env),
+				URL:     req.URL,
+				Headers: maps.Clone(req.Headers),
+				CWD:     h.cwd,
+			}
+			if err := h.mcp.UpdateServer(origName, origScope, req.Name, cfg, scope); err != nil {
+				return err
+			}
+			cancelConnect(origName)
+			cancelConnect(req.Name)
+			h.mcp.SetConnecting(origName, false)
+			h.syncMCPTools()
+			panel.Reload(build())
+			panel.SelectServer(req.Name)
+			connectServer(req.Name, true)
+			return nil
+		},
 		OnCancel: func() {
 			if statusTimer != nil {
 				statusTimer.Stop()
@@ -1338,6 +1398,11 @@ func (h *Host) openMCPPanel() {
 			h.dismissOverlay()
 		},
 	})
+	if openAdd {
+		panel.OpenAdd()
+	} else if editID != "" {
+		panel.OpenEdit(editID)
+	}
 	h.showCardOverlaySized(panel, 92, 124, 88)
 }
 

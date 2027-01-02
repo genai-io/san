@@ -67,16 +67,20 @@ func NewClient(config ServerConfig) *Client {
 // server set assembles mcp__server__tool, where San has always matched on it.
 func dialSDK(config ServerConfig) func(context.Context, func()) (conn, error) {
 	return func(ctx context.Context, onToolsChanged func()) (conn, error) {
+		resolved, err := ExpandConfigForConnect(config, nil)
+		if err != nil {
+			return nil, fmt.Errorf("resolving MCP config for %s: %w", config.Name, err)
+		}
 		server := sdkmcp.Server{
-			Command: config.Command,
-			Dir:     config.CWD,
-			Args:    config.Args,
-			Env:     config.Env,
-			URL:     config.URL,
-			Headers: config.Headers,
-			SSE:     config.GetType() == TransportSSE,
+			Command: resolved.Command,
+			Dir:     resolved.CWD,
+			Args:    resolved.Args,
+			Env:     resolved.Env,
+			URL:     resolved.URL,
+			Headers: resolved.Headers,
+			SSE:     resolved.GetType() == TransportSSE,
 			// San is full-screen, so this cannot go to the terminal.
-			Stderr: serverLog{name: config.Name},
+			Stderr: serverLog{name: resolved.Name},
 			// The SDK hands the callback its own client; San's re-read goes
 			// through this one, which is the same session under San's cache.
 			OnToolsChanged: func(*sdkmcp.Client) { onToolsChanged() },

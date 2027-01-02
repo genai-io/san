@@ -310,6 +310,55 @@ func (r *ServerSet) AddServer(name string, config ServerConfig, scope Scope) err
 	return nil
 }
 
+// UpdateServer saves an updated server configuration, cleaning up the old name
+// or old scope file when renamed or moved across scopes, and tearing down any
+// stale client session so List() immediately reflects the new config.
+func (r *ServerSet) UpdateServer(oldName string, oldScope Scope, newName string, config ServerConfig, newScope Scope) error {
+	if err := r.loader.SaveServer(newName, config, newScope); err != nil {
+		return err
+	}
+
+	if oldName != "" && oldName != newName {
+		if err := r.loader.RemoveServerFromAll(oldName); err != nil {
+			return err
+		}
+	} else if oldScope != "" && oldScope != newScope {
+		if err := r.loader.RemoveServer(newName, oldScope); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+
+	var stale []*Client
+	r.mu.Lock()
+	if oldName != "" && oldName != newName {
+		if client, ok := r.clients[oldName]; ok {
+			stale = append(stale, client)
+			delete(r.clients, oldName)
+		}
+		delete(r.configs, oldName)
+		delete(r.connecting, oldName)
+		delete(r.connectErr, oldName)
+		if r.disabled[oldName] {
+			delete(r.disabled, oldName)
+			r.disabled[newName] = true
+		}
+	}
+	if client, ok := r.clients[newName]; ok {
+		stale = append(stale, client)
+		delete(r.clients, newName)
+	}
+	delete(r.connectErr, newName)
+	config.Name = newName
+	config.Scope = newScope
+	r.configs[newName] = config
+	r.mu.Unlock()
+
+	for _, client := range stale {
+		closeInBackground(newName, client)
+	}
+	return nil
+}
+
 // RemoveServer removes a server configuration
 func (r *ServerSet) RemoveServer(name string) error {
 	r.mu.Lock()

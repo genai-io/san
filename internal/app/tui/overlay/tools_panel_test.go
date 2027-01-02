@@ -337,3 +337,147 @@ func TestMCPPanelConnectConfirmDisconnectAndStatusGen(t *testing.T) {
 		t.Fatalf("ToolsPanel HandlePaste failed to filter:\n%s", tpOut)
 	}
 }
+
+func TestMCPPanelEnvHeadersAndEdit(t *testing.T) {
+	var addedReq, editedReq MCPAddRequest
+	var cancelled bool
+	data := MCPData{
+		Tagline: "1/2 connected",
+		Servers: []MCPServerEntry{
+			{
+				ID: "api", Name: "api", Scope: "local", Meta: "connected",
+				Endpoint: "http · https://api.example.com/mcp", Connected: true, Removable: true,
+				Transport: "http", URL: "https://api.example.com/mcp",
+				Headers: map[string]string{"Authorization": "Bearer super-secret", "X-Org": "acme"},
+			},
+			{
+				ID: "plug", Name: "plug", Scope: "plugin", Meta: "connected",
+				Endpoint: "stdio · plug-bin", Connected: true, Removable: false,
+				Transport: "stdio", Command: "plug-bin",
+			},
+		},
+	}
+	panel := NewMCPPanel(data, MCPCallbacks{
+		OnAdd:    func(req MCPAddRequest) error { addedReq = req; return nil },
+		OnEdit:   func(req MCPAddRequest) error { editedReq = req; return nil },
+		OnCancel: func() { cancelled = true },
+	})
+	ctx := tui.RenderContext{Viewport: tui.Size{Width: 110, Height: 30}}
+	serversRows := panel.Render(ctx, 100)
+
+	// Detail view shows header keys without exposing secret values, keeping card height identical.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	detailRows := panel.Render(ctx, 100)
+	if len(detailRows) != len(serversRows) {
+		t.Fatalf("Detail height mismatch: got %d, want %d", len(detailRows), len(serversRows))
+	}
+	detailOut := ansi.Strip(strings.Join(detailRows, "\n"))
+	if !strings.Contains(detailOut, "Headers: Authorization, X-Org") || strings.Contains(detailOut, "super-secret") {
+		t.Fatalf("Detail view should list header keys without raw values:\n%s", detailOut)
+	}
+	if !strings.Contains(detailOut, "Ctrl+E edit") {
+		t.Fatalf("Detail view missing Ctrl+E edit hint:\n%s", detailOut)
+	}
+	// Pasting inside Detail view must not mutate the hidden Servers search query.
+	panel.HandlePaste(term.PasteEvent{Text: "should-not-filter"})
+	if len(panel.query) != 0 {
+		t.Fatalf("HandlePaste in Detail view mutated search query: %q", string(panel.query))
+	}
+
+	// Ctrl+E from Detail view opens pre-filled Edit form with breadcrumb (no tab strip) and identical card height;
+	// Esc cancels edit back to Servers without closing.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	if !panel.IsEditing() || panel.ActiveTab() != 1 {
+		t.Fatalf("expected editing mode on Add tab, editing=%v tab=%d", panel.IsEditing(), panel.ActiveTab())
+	}
+	editRows := panel.Render(ctx, 100)
+	if len(editRows) != len(serversRows) {
+		t.Fatalf("Edit height mismatch: got %d, want %d", len(editRows), len(serversRows))
+	}
+	editOut := ansi.Strip(strings.Join(editRows, "\n"))
+	for _, want := range []string{"MCP Servers  ›  edit api", "● http", "HEADERS (2)", "Authorization: Bearer super-secret", "X-Org: acme", "● local", ".san/mcp.local.json", "Save & Reconnect"} {
+		if !strings.Contains(editOut, want) {
+			t.Fatalf("Edit form missing %q:\n%s", want, editOut)
+		}
+	}
+	if strings.Contains(editOut, "SERVERS") {
+		t.Fatalf("Edit breadcrumb view should hide tab strip:\n%s", editOut)
+	}
+	// Tab in Edit breadcrumb mode navigates form fields without discarding edits.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab})
+	if !panel.IsEditing() || panel.addSel != 1 {
+		t.Fatalf("Tab in edit mode should advance field without leaving edit (editing=%v addSel=%d)", panel.IsEditing(), panel.addSel)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyTab, Mod: term.ModShift})
+	if !panel.IsEditing() || panel.addSel != 0 {
+		t.Fatalf("Shift+Tab in edit mode should move back (editing=%v addSel=%d)", panel.IsEditing(), panel.addSel)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+	if cancelled || panel.IsEditing() || panel.ActiveTab() != 0 {
+		t.Fatalf("Esc in edit mode should return to Servers tab (cancelled=%v editing=%v tab=%d)", cancelled, panel.IsEditing(), panel.ActiveTab())
+	}
+
+	// Re-open Edit from Servers tab, add a third header via Enter, and save with Ctrl+S.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // Transport
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // URL
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // Header 0 (Authorization)
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // Header 1 (X-Org)
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter}) // Appends Header 2
+	for _, r := range "X-Trace: abc:123" {
+		panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: r})
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if editedReq.OriginalName != "api" || editedReq.OriginalScope != "local" || editedReq.Name != "api" {
+		t.Fatalf("unexpected editedReq identity: %+v", editedReq)
+	}
+	if editedReq.Headers["Authorization"] != "Bearer super-secret" || editedReq.Headers["X-Org"] != "acme" || editedReq.Headers["X-Trace"] != "abc:123" {
+		t.Fatalf("unexpected editedReq headers: %#v", editedReq.Headers)
+	}
+
+	// Plugin-managed server rejects Ctrl+E.
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // plug
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
+	if panel.IsEditing() || !strings.Contains(panel.statusText, "managed by a plugin") {
+		t.Fatalf("expected plugin edit rejection, editing=%v status=%q", panel.IsEditing(), panel.statusText)
+	}
+
+	// Add tab supports multi-line paste for Env vars and validates bad entries before saving.
+	panel.OpenAdd()
+	panel.HandlePaste(term.PasteEvent{Text: "local-tool"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Transport (stdio)
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Command
+	panel.HandlePaste(term.PasteEvent{Text: "python3 server.py"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Env row 0
+	panel.HandlePaste(term.PasteEvent{Text: "BAD_NO_EQUALS"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "" || !strings.Contains(panel.statusText, "KEY=value") {
+		t.Fatalf("expected invalid env rejection, req=%+v status=%q", addedReq, panel.statusText)
+	}
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'u', Mod: term.ModCtrl})
+	panel.HandlePaste(term.PasteEvent{Text: "API_KEY=tok=1\nDEBUG=true\n"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyEnter})     // appends empty row 2
+	panel.HandleKey(term.KeyEvent{Code: term.KeyBackspace}) // removes empty row 2
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "local-tool" || addedReq.Transport != "stdio" || addedReq.Env["API_KEY"] != "tok=1" || addedReq.Env["DEBUG"] != "true" {
+		t.Fatalf("unexpected stdio addedReq: %+v", addedReq)
+	}
+
+	// Add tab supports multi-line paste for HTTP headers and preserves transport-specific Command/URL and KV rows.
+	panel.OpenAdd()
+	panel.HandlePaste(term.PasteEvent{Text: "remote-sse"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Transport (stdio)
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Command
+	panel.HandlePaste(term.PasteEvent{Text: "echo local"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyUp})    // Transport
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRight}) // http
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRight}) // sse
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown})  // URL (must be empty, not "echo local")
+	panel.HandlePaste(term.PasteEvent{Text: "https://mcp.example.com/sse"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyDown}) // Headers row 0
+	panel.HandlePaste(term.PasteEvent{Text: "Authorization: Bearer ${API_TOKEN}\nX-Tenant: team-a\n"})
+	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 's', Mod: term.ModCtrl})
+	if addedReq.Name != "remote-sse" || addedReq.Transport != "sse" || addedReq.URL != "https://mcp.example.com/sse" || addedReq.Headers["Authorization"] != "Bearer ${API_TOKEN}" || addedReq.Headers["X-Tenant"] != "team-a" {
+		t.Fatalf("unexpected sse addedReq: %+v", addedReq)
+	}
+}

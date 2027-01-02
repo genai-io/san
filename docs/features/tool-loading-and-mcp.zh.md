@@ -73,11 +73,14 @@ San 通过“精简核心直载 + 可选与外部工具按需延迟加载”保�
 `/mcp` 打开独立的 **`MCP Servers`** 管理面板，包含两个等高 Tab：
 
 - **`Servers`**：支持实时搜索过滤、对齐展示服务名 / 作用域（`project`/`local`/`user`/`plugin`）/ 能力与 token 统计（`tools`、`skills`、`prompts`、`resources`、`~tokens`），底部两行详情区清晰显示传输协议、完整命令或 URL、以及暴露的工具/技能列表或完整报错。支持：
-  - `Enter`（已连接）/ `→`（任意状态）：展开该服务详情页（`⬡ MCP Servers › <server>`），分组浏览全部 Tools / Skills / Prompts / Resources 与完整多行报错（`←` / `Esc` 返回）
+  - `Enter`（已连接）/ `→`（任意状态）：展开该服务详情页（`⬡ MCP Servers › <server>`），查看已配置的 `Env`/`Headers` 键名，并分组浏览全部 Tools / Skills / Prompts / Resources 与完整多行报错（`←` / `Esc` 返回）
   - `Enter`（未连接/报错）/ `Ctrl+R`：异步连接或重连
+  - `Ctrl+E`：编辑选中服务（预填全部字段含 `Env` / `Headers`，保存后立即重连；插件托管服务受保护）
   - `Ctrl+D`（连按两次）：断开连接（同时取消进行中的连接）
   - `Ctrl+X`（连按两次）：从 `mcp.json` 移除（插件托管的 MCP 服务受保护，禁止误删）
-- **`Add`**：交互式表单，直接填写 `Name`、`Transport`（`stdio` / `http` / `sse`）、`Command` 或 `URL`、`Scope`（`project` / `local` / `user`），支持括号粘贴，按 `Enter` 或 `Ctrl+S` 立即落盘并连接。
+- **`Add`**：交互式表单，支持完整配置 `Name`、`Transport`（`stdio` / `http` / `sse`）、`Command` 或 `URL`、多行可扩展的 `Env`（`stdio` 下的 `KEY=value`）或 `Headers`（`http`/`sse` 下的 `Key: Value`，按 `Enter` 新增行、空行按 `Backspace` 删除、支持多行括号粘贴）以及 `Scope`（`project` / `local` / `user`），按 `Enter` 或 `Ctrl+S` 立即落盘并连接。
+
+同样支持通过斜杠命令 `/mcp add <name> [-t stdio|http|sse] [-s project|local|user] [-e KEY=value]... [-H "Key: Value"]... [-- <cmd> [args...] | <url>]`、`/mcp edit <server>`、`/mcp get <server>`，或终端命令行 `san mcp add` 完成同等配置。`command`、`args`、`env`、`url`、`headers` 中的 `${VAR}` 与 `${VAR:-default}` 占位符会在连接时自动从环境变量展开，无需把密钥明文写进共享的 `.san/mcp.json`。
 
 项目级 `.san/mcp.json` 受工作区信任机制保护：在未信任目录打开 `/mcp` 时会明确提示运行 `/trust`，并阻止直接写入未信任的 `project` 配置。
 

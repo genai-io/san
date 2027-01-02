@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/genai-io/san/internal/infra/confdir"
 	"github.com/genai-io/san/internal/infra/launcher"
 	"github.com/genai-io/san/internal/llm"
+	"github.com/genai-io/san/internal/mcp"
 	"github.com/genai-io/san/internal/plugin"
 	"github.com/genai-io/san/internal/runtime"
 	"github.com/genai-io/san/internal/session"
@@ -923,6 +925,88 @@ func (h *Host) handleMCPCommand(args string) {
 		return
 	}
 	switch strings.ToLower(fields[0]) {
+	case "add":
+		rest := strings.TrimSpace(args[len(fields[0]):])
+		if rest == "" {
+			h.openMCPPanelWith(true, "")
+			return
+		}
+		tokens, err := mcp.SplitShellArgs(rest)
+		if err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Invalid /mcp add arguments: %v", err))
+			return
+		}
+		spec, err := mcp.ParseAddCommand(tokens)
+		if err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Invalid /mcp add: %v", err))
+			return
+		}
+		if spec.Scope == mcp.ScopeProject && h.cwd != "" && !setting.IsWorkspaceTrusted(h.cwd) {
+			h.addAnnotation(chat.AnnotationWarning, "Workspace is untrusted — run /trust first or choose -s local or -s user.")
+			return
+		}
+		if h.plugins != nil {
+			for _, ps := range h.plugins.MCPServers() {
+				if ps.Name == spec.Name {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s is managed by a plugin (disable via /plugin)", spec.Name))
+					return
+				}
+			}
+		}
+		serverSet := h.mcp
+		spec.Config.CWD = h.cwd
+		oldCfg, existed := serverSet.Config(spec.Name)
+		if existed {
+			if err := serverSet.UpdateServer(spec.Name, oldCfg.Scope, spec.Name, spec.Config, spec.Scope); err != nil {
+				h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save MCP server %s: %v", spec.Name, err))
+				return
+			}
+			h.syncMCPTools()
+		} else if err := serverSet.AddServer(spec.Name, spec.Config, spec.Scope); err != nil {
+			h.addAnnotation(chat.AnnotationError, fmt.Sprintf("Failed to save MCP server %s: %v", spec.Name, err))
+			return
+		}
+		serverSet.SetConnecting(spec.Name, true)
+		notice := h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("Saved MCP server %s (%s) — connecting…", spec.Name, spec.Scope))
+		go func(ss *mcp.ServerSet, name string, scope mcp.Scope) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := ss.Connect(ctx, name)
+			if h.engine == nil {
+				ss.SetConnecting(name, false)
+				return
+			}
+			h.engine.Update(func() {
+				ss.SetConnecting(name, false)
+				if err != nil {
+					ss.SetConnectError(name, err.Error())
+					h.updateAnnotation(notice, chat.AnnotationError, fmt.Sprintf("Saved MCP server %s (%s), connect failed: %v", name, scope, err))
+				} else {
+					ss.SetConnectError(name, "")
+					h.syncMCPTools()
+					h.updateAnnotation(notice, chat.AnnotationSuccess, fmt.Sprintf("Connected MCP server %s (%s)", name, scope))
+				}
+			})
+		}(serverSet, spec.Name, spec.Scope)
+	case "edit":
+		if len(fields) < 2 {
+			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp edit <server>")
+			return
+		}
+		name := fields[1]
+		if _, ok := h.mcp.Config(name); !ok {
+			h.addAnnotation(chat.AnnotationWarning, "MCP server not found: "+name)
+			return
+		}
+		if h.plugins != nil {
+			for _, ps := range h.plugins.MCPServers() {
+				if ps.Name == name {
+					h.addAnnotation(chat.AnnotationWarning, fmt.Sprintf("%s is managed by a plugin (disable via /plugin)", name))
+					return
+				}
+			}
+		}
+		h.openMCPPanelWith(false, name)
 	case "connect":
 		if len(fields) < 2 {
 			h.addAnnotation(chat.AnnotationInfo, "Usage: /mcp connect <server>")
@@ -993,7 +1077,24 @@ func (h *Host) handleMCPCommand(args string) {
 			h.addAnnotation(chat.AnnotationWarning, "MCP server not found: "+fields[1])
 			return
 		}
-		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("MCP %s: command=%q url=%q", fields[1], cfg.Command, cfg.URL))
+		parts := []string{fmt.Sprintf("transport=%s", cfg.GetType())}
+		if cfg.Scope != "" {
+			parts = append(parts, fmt.Sprintf("scope=%s", cfg.Scope))
+		}
+		if cfg.URL != "" {
+			parts = append(parts, fmt.Sprintf("url=%q", cfg.URL))
+		} else if cfg.Command != "" {
+			parts = append(parts, fmt.Sprintf("command=%q", mcp.FormatCommandArgs(cfg.Command, cfg.Args)))
+		}
+		if len(cfg.Env) > 0 {
+			keys := slices.Sorted(maps.Keys(cfg.Env))
+			parts = append(parts, fmt.Sprintf("env=[%s]", strings.Join(keys, ", ")))
+		}
+		if len(cfg.Headers) > 0 {
+			keys := slices.Sorted(maps.Keys(cfg.Headers))
+			parts = append(parts, fmt.Sprintf("headers=[%s]", strings.Join(keys, ", ")))
+		}
+		h.addAnnotation(chat.AnnotationInfo, fmt.Sprintf("MCP %s: %s", fields[1], strings.Join(parts, " ")))
 	default:
 		h.openMCPPanel()
 	}

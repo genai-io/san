@@ -765,7 +765,7 @@ func (h *Host) openCommandPalette() {
 		{ID: "/agents", Name: "Agents", Meta: "/agents", Description: "Enable or disable predefined subagents"},
 		{ID: "/tools", Name: "Tools", Meta: "/tools", Description: "Enable or disable built-in and MCP tools"},
 		{ID: "/persona", Name: "Persona", Meta: "/persona", Description: "Switch the active persona"},
-		{ID: "/mcp", Name: "MCP Servers", Meta: "/mcp", Description: "Connect, refresh, or disconnect MCP servers"},
+		{ID: "/mcp", Name: "MCP Servers", Meta: "/mcp", Description: "Add, edit, connect, or manage MCP servers"},
 		{ID: "/plugin", Name: "Plugins", Meta: "/plugin", Description: "Enable or disable installed plugins"},
 		{ID: "/tasks", Name: "Background Tasks", Meta: "/tasks", Description: "Inspect output or stop running tasks"},
 		{ID: "/loop list", Name: "Scheduled Loops", Meta: "/loop", Description: "View or cancel recurring and one-shot loop jobs"},

@@ -35,10 +35,6 @@ Configuration files are stored at:
 }
 
 var (
-	mcpTransport    string
-	mcpScope        string
-	mcpEnvVars      []string
-	mcpHeaders      []string
 	mcpToolsSchema  bool
 	mcpToolsJSON    bool
 	mcpToolsTimeout time.Duration
@@ -49,23 +45,16 @@ var (
 
 func init() {
 	// Add subcommands
-	mcpCmd.AddCommand(mcpAddCmd)
-	mcpCmd.AddCommand(mcpAddJSONCmd)
+	mcpCmd.AddCommand(newMCPAddCmd())
+	mcpCmd.AddCommand(newMCPAddJSONCmd())
 	mcpCmd.AddCommand(mcpEditCmd)
-	mcpCmd.AddCommand(mcpListCmd)
+	mcpCmd.AddCommand(newMCPListCmd())
 	mcpCmd.AddCommand(mcpGetCmd)
 	mcpCmd.AddCommand(mcpRemoveCmd)
 	mcpCmd.AddCommand(mcpToolsCmd)
 	mcpCmd.AddCommand(mcpCallCmd)
 
 	// Add flags
-	mcpAddCmd.Flags().StringVarP(&mcpTransport, "transport", "t", "stdio", "Transport type (stdio, http, sse)")
-	mcpAddCmd.Flags().StringVarP(&mcpScope, "scope", "s", "local", "Config scope (user, project, local)")
-	mcpAddCmd.Flags().StringArrayVarP(&mcpEnvVars, "env", "e", nil, "Environment variables (KEY=value)")
-	mcpAddCmd.Flags().StringArrayVarP(&mcpHeaders, "header", "H", nil, "HTTP headers (Key: Value)")
-
-	mcpAddJSONCmd.Flags().StringVarP(&mcpScope, "scope", "s", "local", "Config scope (user, project, local)")
-
 	mcpToolsCmd.Flags().BoolVar(&mcpToolsSchema, "schema", false, "Include JSON input schemas")
 	mcpToolsCmd.Flags().BoolVar(&mcpToolsJSON, "json", false, "Output machine-readable JSON")
 	mcpToolsCmd.Flags().DurationVar(&mcpToolsTimeout, "timeout", 20*time.Second, "Per-server connection timeout")
@@ -75,106 +64,147 @@ func init() {
 	mcpCallCmd.Flags().DurationVar(&mcpCallTimeout, "timeout", 30*time.Second, "Connection and call timeout")
 }
 
-var mcpAddCmd = &cobra.Command{
-	Use:   "add <name> [-- <command> [args...]] or add <name> <url>",
-	Short: "Add an MCP server",
-	Long: `Add an MCP server configuration.
+func newMCPAddCmd() *cobra.Command {
+	var (
+		transportRaw string
+		scopeRaw     string
+		envVars      []string
+		headers      []string
+	)
+	cmd := &cobra.Command{
+		Use:   "add <name> [-- <command> [args...]] or add <name> <url>",
+		Short: "Add an MCP server",
+		Long: `Add an MCP server configuration.
 
 For STDIO transport (default):
-  san mcp add <name> -- <command> [args...]
+  san mcp add <name> [-s scope] [-e KEY=value]... -- <command> [args...]
 
 For HTTP transport:
-  san mcp add --transport http <name> <url>
+  san mcp add --transport http <name> [-s scope] [-H "Key: Value"]... <url>
 
 For SSE transport:
-  san mcp add --transport sse <name> <url>
+  san mcp add --transport sse <name> [-s scope] [-H "Key: Value"]... <url>
 
 Examples:
   san mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem .
-  san mcp add github --transport http https://api.github.com/mcp
-  san mcp add sentry --transport sse https://mcp.sentry.dev/mcp`,
-	Args: cobra.MinimumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		name := args[0]
+  san mcp add github -e GITHUB_PERSONAL_ACCESS_TOKEN=ghp_xxx -- npx -y @modelcontextprotocol/server-github
+  san mcp add github --transport http -H "Authorization: Bearer ghp_xxx" https://api.githubcopilot.com/mcp/
+  san mcp add sentry --transport sse -H "Authorization: Bearer sntry_xxx" https://mcp.sentry.dev/mcp`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			dash := cmd.ArgsLenAtDash()
 
-		var config mcp.ServerConfig
-		config.Type = mcp.TransportType(mcpTransport)
+			var cmdArgs []string
+			var url string
+			transport, err := mcp.ParseTransport(transportRaw)
+			if err != nil {
+				return err
+			}
 
-		switch config.Type {
-		case mcp.TransportSTDIO:
-			// Find -- separator
-			dashIdx := -1
-			for i, arg := range os.Args {
-				if arg == "--" {
-					dashIdx = i
-					break
+			switch transport {
+			case mcp.TransportSTDIO:
+				if dash >= 0 {
+					if dash == 0 {
+						return fmt.Errorf("STDIO transport requires a server name before '--': san mcp add <name> -- <command> [args...]")
+					}
+					if dash > 1 {
+						return fmt.Errorf("unexpected arguments before '--': %s", strings.Join(args[1:dash], " "))
+					}
+					cmdArgs = args[dash:]
+				} else if len(args) > 1 {
+					cmdArgs = args[1:]
 				}
+				if len(cmdArgs) == 0 {
+					return fmt.Errorf("STDIO transport requires: san mcp add <name> -- <command> [args...]")
+				}
+
+			case mcp.TransportHTTP, mcp.TransportSSE:
+				if dash >= 0 {
+					return fmt.Errorf("%s transport requires a URL, not '-- <command>'", transport)
+				}
+				if len(args) < 2 {
+					return fmt.Errorf("%s transport requires a URL: san mcp add --transport %s <name> <url>", transportRaw, transportRaw)
+				}
+				if len(args) > 2 {
+					return fmt.Errorf("unexpected extra arguments: %s", strings.Join(args[2:], " "))
+				}
+				url = args[1]
 			}
-			if dashIdx == -1 || dashIdx >= len(os.Args)-1 {
-				return fmt.Errorf("STDIO transport requires: san mcp add <name> -- <command> [args...]")
+
+			spec, err := mcp.BuildAddConfig(name, transportRaw, scopeRaw, cmdArgs, url, envVars, headers)
+			if err != nil {
+				return err
 			}
 
-			cmdArgs := os.Args[dashIdx+1:]
-			config.Command = cmdArgs[0]
-			if len(cmdArgs) > 1 {
-				config.Args = cmdArgs[1:]
+			cwd, _ := os.Getwd()
+			loader := mcp.NewConfigLoader(cwd)
+
+			if err := loader.SaveServer(spec.Name, spec.Config, spec.Scope); err != nil {
+				return fmt.Errorf("failed to save server: %w", err)
 			}
 
-		case mcp.TransportHTTP, mcp.TransportSSE:
-			if len(args) < 2 {
-				return fmt.Errorf("%s transport requires a URL: san mcp add --transport %s <name> <url>", mcpTransport, mcpTransport)
-			}
-			config.URL = args[1]
-			config.Headers = mcp.ParseKeyValues(mcpHeaders, ":")
-
-		default:
-			return fmt.Errorf("unsupported transport type: %s", mcpTransport)
-		}
-
-		config.Env = mcp.ParseKeyValues(mcpEnvVars, "=")
-
-		// Save configuration
-		cwd, _ := os.Getwd()
-		loader := mcp.NewConfigLoader(cwd)
-		scope := mcp.ParseScope(mcpScope)
-
-		if err := loader.SaveServer(name, config, scope); err != nil {
-			return fmt.Errorf("failed to save server: %w", err)
-		}
-
-		fmt.Printf("Added MCP server '%s' to %s scope\n", name, mcpScope)
-		return nil
-	},
+			fmt.Fprintf(cmd.OutOrStdout(), "Added MCP server '%s' to %s scope\n", spec.Name, spec.Scope)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&transportRaw, "transport", "t", "stdio", "Transport type (stdio, http, sse)")
+	cmd.Flags().StringVarP(&scopeRaw, "scope", "s", "local", "Config scope (user, project, local)")
+	cmd.Flags().StringArrayVarP(&envVars, "env", "e", nil, "Environment variables (KEY=value)")
+	cmd.Flags().StringArrayVarP(&headers, "header", "H", nil, "HTTP headers (Key: Value)")
+	return cmd
 }
 
-var mcpAddJSONCmd = &cobra.Command{
-	Use:   "add-json <name> <json>",
-	Short: "Add an MCP server from JSON configuration",
-	Long: `Add an MCP server using a JSON configuration.
+func newMCPAddJSONCmd() *cobra.Command {
+	var scopeRaw string
+	cmd := &cobra.Command{
+		Use:   "add-json <name> <json>",
+		Short: "Add an MCP server from JSON configuration",
+		Long: `Add an MCP server using a JSON configuration.
 
 Example:
   san mcp add-json filesystem '{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","."]}'`,
-	Args: cobra.ExactArgs(2),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		name := args[0]
-		jsonStr := args[1]
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if err := mcp.ValidateServerName(name); err != nil {
+				return err
+			}
+			jsonStr := args[1]
 
-		var config mcp.ServerConfig
-		if err := json.Unmarshal([]byte(jsonStr), &config); err != nil {
-			return fmt.Errorf("invalid JSON: %w", err)
-		}
+			var config mcp.ServerConfig
+			if err := json.Unmarshal([]byte(jsonStr), &config); err != nil {
+				return fmt.Errorf("invalid JSON: %w", err)
+			}
+			if config.Type != "" {
+				normalized, err := mcp.ParseTransport(string(config.Type))
+				if err != nil {
+					return fmt.Errorf("invalid config: %w", err)
+				}
+				config.Type = normalized
+			}
+			if err := mcp.ValidateServerConfig(config); err != nil {
+				return fmt.Errorf("invalid config: %w", err)
+			}
 
-		cwd, _ := os.Getwd()
-		loader := mcp.NewConfigLoader(cwd)
-		scope := mcp.ParseScope(mcpScope)
+			scope, err := mcp.ParseScopeStrict(scopeRaw)
+			if err != nil {
+				return err
+			}
 
-		if err := loader.SaveServer(name, config, scope); err != nil {
-			return fmt.Errorf("failed to save server: %w", err)
-		}
+			cwd, _ := os.Getwd()
+			loader := mcp.NewConfigLoader(cwd)
 
-		fmt.Printf("Added MCP server '%s' to %s scope\n", name, mcpScope)
-		return nil
-	},
+			if err := loader.SaveServer(name, config, scope); err != nil {
+				return fmt.Errorf("failed to save server: %w", err)
+			}
+
+			fmt.Fprintf(cmd.OutOrStdout(), "Added MCP server '%s' to %s scope\n", name, scope)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&scopeRaw, "scope", "s", "local", "Config scope (user, project, local)")
+	return cmd
 }
 
 var mcpEditCmd = &cobra.Command{
@@ -213,45 +243,63 @@ var mcpEditCmd = &cobra.Command{
 	},
 }
 
-var mcpListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List configured MCP servers",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		cwd, _ := os.Getwd()
-		loader := mcp.NewConfigLoader(cwd)
-		configs, err := loader.LoadAll()
-		if err != nil {
-			return fmt.Errorf("failed to load configs: %w", err)
-		}
-
-		if len(configs) == 0 {
-			fmt.Println("No MCP servers configured.")
-			fmt.Println("\nAdd a server with:")
-			fmt.Println("  san mcp add <name> -- <command> [args...]")
-			fmt.Println("  san mcp add --transport http <name> <url>")
-			return nil
-		}
-
-		fmt.Printf("MCP Servers (%d configured):\n\n", len(configs))
-		for name, config := range configs {
-			transportType := config.GetType()
-			var location string
-			switch transportType {
-			case mcp.TransportSTDIO:
-				location = config.Command
-				if len(config.Args) > 0 {
-					location += " " + strings.Join(config.Args, " ")
-				}
-			case mcp.TransportHTTP, mcp.TransportSSE:
-				location = config.URL
+func newMCPListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List configured MCP servers",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cwd, _ := os.Getwd()
+			loader := mcp.NewConfigLoader(cwd)
+			configs, err := loader.LoadAll()
+			if err != nil {
+				return fmt.Errorf("failed to load configs: %w", err)
 			}
 
-			fmt.Printf("  %s [%s] (%s)\n", name, transportType, config.Scope)
-			fmt.Printf("    %s\n", location)
-		}
+			if len(configs) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "No MCP servers configured.")
+				fmt.Fprintln(cmd.OutOrStdout(), "\nAdd a server with:")
+				fmt.Fprintln(cmd.OutOrStdout(), "  san mcp add <name> [-e KEY=value] -- <command> [args...]")
+				fmt.Fprintln(cmd.OutOrStdout(), "  san mcp add --transport http <name> [-H \"Key: Value\"] <url>")
+				return nil
+			}
 
-		return nil
-	},
+			names := make([]string, 0, len(configs))
+			for name := range configs {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+
+			fmt.Fprintf(cmd.OutOrStdout(), "MCP Servers (%d configured):\n\n", len(configs))
+			for _, name := range names {
+				config := configs[name]
+				transportType := config.GetType()
+				var location string
+				switch transportType {
+				case mcp.TransportSTDIO:
+					location = mcp.FormatCommandArgs(config.Command, config.Args)
+				case mcp.TransportHTTP, mcp.TransportSSE:
+					location = config.URL
+				}
+
+				var extras []string
+				if len(config.Env) > 0 {
+					extras = append(extras, fmt.Sprintf("%d env", len(config.Env)))
+				}
+				if len(config.Headers) > 0 {
+					extras = append(extras, fmt.Sprintf("%d headers", len(config.Headers)))
+				}
+				suffix := ""
+				if len(extras) > 0 {
+					suffix = " [" + strings.Join(extras, ", ") + "]"
+				}
+
+				fmt.Fprintf(cmd.OutOrStdout(), "  %s [%s] (%s)%s\n", name, transportType, config.Scope, suffix)
+				fmt.Fprintf(cmd.OutOrStdout(), "    %s\n", location)
+			}
+
+			return nil
+		},
+	}
 }
 
 var mcpGetCmd = &cobra.Command{
