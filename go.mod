@@ -6,7 +6,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown v1.6.0
 	github.com/charmbracelet/x/ansi v0.12.2
 	github.com/creack/pty v1.1.24
-	github.com/genai-io/sdk-go v0.9.3-0.20261230133504-8b6936809ca1
+	github.com/genai-io/sdk-go v0.9.3-0.20270101232002-1d7b78a6d93f
 	github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/joho/godotenv v1.5.1
@@ -21,6 +21,7 @@ require (
 
 require (
 	github.com/PuerkitoBio/goquery v1.9.2 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/fastschema/qjs v0.0.9 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/mattn/go-runewidth v0.0.34 // indirect

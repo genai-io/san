@@ -62,15 +62,23 @@ type autoVoiceState struct {
 	tickerStop   chan struct{}
 	cancel       context.CancelFunc
 
-	recorder       voice.Recorder
-	transcriber    voice.Transcriber
-	audioDecider   auto.AudioDecider
-	speaker        voice.Speaker
-	speechActive   bool
-	brieferFactory func(llm.ResolvedModel) auto.Briefer
-	briefMinTurn   time.Duration
-	briefSeq       uint64
-	briefCancel    context.CancelFunc
+	recorder           voice.Recorder
+	transcriber        voice.Transcriber
+	audioDecider       auto.AudioDecider
+	speaker            voice.Speaker
+	duplex             voice.DuplexAudio
+	realtimeOpener     realtimeSessionOpener
+	realtimeBridge     *auto.RealtimeBridge
+	realtimeEcho       *voice.EchoGuardedInput
+	realtimeGen        uint64
+	realtimeOpening    bool
+	realtimeOpenCancel context.CancelFunc
+	echoMode           voice.EchoGuardMode
+	speechActive       bool
+	brieferFactory     func(llm.ResolvedModel) auto.Briefer
+	briefMinTurn       time.Duration
+	briefSeq           uint64
+	briefCancel        context.CancelFunc
 
 	cachedDevices  []voice.InputDevice
 	devicesLoaded  bool
@@ -207,6 +215,9 @@ func (h *Host) stopVoiceSpeech() {
 }
 
 func (h *Host) bargeInVoiceSpeech() {
+	if h.realtimeVoiceActive() {
+		h.bargeInRealtimeVoice()
+	}
 	if h.autoVoice.speechActive {
 		h.stopVoiceSpeech()
 		return
@@ -241,30 +252,34 @@ func (h *Host) resolveVoiceBriefer() auto.Briefer {
 	return nil
 }
 
+func (h *Host) proactiveBriefEligible(req auto.BriefRequest) bool {
+	switch req.Kind {
+	case auto.BriefTurnDone:
+		return req.Elapsed >= h.proactiveBriefMinTurn() && h.pendingQueue.len() == 0 && !h.promptActive()
+	case auto.BriefPrompt:
+		return strings.TrimSpace(req.PromptSummary) != ""
+	case auto.BriefDeskAlert:
+		return strings.TrimSpace(req.AlertSummary) != "" && !h.promptActive()
+	case auto.BriefTurnError:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Host) maybeSpeakProactiveBrief(req auto.BriefRequest) {
+	if !h.proactiveBriefEligible(req) {
+		return
+	}
+	if h.autoVoice.realtimeBridge != nil {
+		h.injectRealtimeBrief(req)
+		return
+	}
 	if !h.voiceSpeakEnabled() || h.autoVoice.phase != voiceIdle {
 		return
 	}
 	sp := h.voiceSpeakerInstance()
 	if sp == nil || !sp.Available() {
-		return
-	}
-	switch req.Kind {
-	case auto.BriefTurnDone:
-		if req.Elapsed < h.proactiveBriefMinTurn() || h.pendingQueue.len() > 0 || h.promptActive() {
-			return
-		}
-	case auto.BriefPrompt:
-		if strings.TrimSpace(req.PromptSummary) == "" {
-			return
-		}
-	case auto.BriefTurnError:
-		// Always eligible regardless of turn duration.
-	case auto.BriefDeskAlert:
-		if strings.TrimSpace(req.AlertSummary) == "" || h.promptActive() {
-			return
-		}
-	default:
 		return
 	}
 
@@ -781,7 +796,11 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 	case "start", "mic", "ptt":
 		h.toggleVoice()
 	case "stop", "cancel":
-		if h.autoVoice.phase != voiceIdle {
+		if h.realtimeVoiceActive() {
+			h.stopRealtimeVoice()
+			h.addAnnotation(chat.AnnotationInfo, "Live voice stopped")
+			h.redraw()
+		} else if h.autoVoice.phase != voiceIdle {
 			h.cancelVoice(h.voiceCancelMessage())
 		} else {
 			h.stopVoiceSpeech()
@@ -812,8 +831,10 @@ func (h *Host) handleVoiceCommand(rawArgs string) {
 		default:
 			h.addAnnotation(chat.AnnotationInfo, "Usage: /voice speak [on|off]")
 		}
+	case "live", "realtime":
+		h.handleVoiceLiveCommand(fields[1:])
 	default:
-		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [on|off|device|speak on|off]")
+		h.addAnnotation(chat.AnnotationInfo, "Usage: /voice [on|off|device|speak on|off|live on|off]")
 	}
 }
 
@@ -1499,6 +1520,7 @@ func (h *Host) cancelVoice(statusMsg string) {
 }
 
 func (h *Host) stopAllVoice() {
+	h.stopRealtimeVoice()
 	h.stopVoiceSpeech()
 	h.stopVoiceTicker()
 	h.autoVoice.seq++

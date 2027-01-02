@@ -53,6 +53,9 @@ type Status struct {
 	VoiceAvailable   bool
 	VoiceSpeak       bool
 	VoiceUnavailable string
+	VoiceLive        bool
+	VoiceLiveOpening bool
+	VoiceLiveMode    string
 }
 
 type colSpan struct {
@@ -421,6 +424,16 @@ func formatOperationMode(snap Status, th *theme.Theme) (label, hint string) {
 }
 
 func formatVoiceStatus(snap Status, th *theme.Theme) string {
+	if snap.VoiceLive {
+		label := th.Fg(th.Error, "● ") + th.Fg(th.Focus, "LIVE")
+		if mode := sanitizeSingleLine(snap.VoiceLiveMode); mode != "" {
+			label += th.Fg(th.Dim, " · ") + th.Fg(th.Muted, mode)
+		}
+		return label
+	}
+	if snap.VoiceLiveOpening {
+		return th.Fg(th.Warning, "○ ") + th.Fg(th.Muted, "LIVE…")
+	}
 	if !snap.VoiceEnabled {
 		return ""
 	}
