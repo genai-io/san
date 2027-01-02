@@ -71,6 +71,66 @@ func resolveCustomAudioTarget(auth AuthMethod, modelID, displayRef string) (Audi
 	}, nil
 }
 
+func isAudioCapableOpenAIModel(modelID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if lower == "" {
+		return false
+	}
+	if strings.Contains(lower, "realtime") || strings.Contains(lower, "tts") || strings.Contains(lower, "transcribe") || strings.Contains(lower, "whisper") {
+		return false
+	}
+	if l, ok := loadedModelData()["openai"]; ok {
+		if spec, found := l.find(modelID); found && spec.Modalities != nil && len(spec.Modalities.Input) > 0 {
+			return slices.Contains(spec.Modalities.Input, "audio")
+		}
+	}
+	return strings.Contains(lower, "omni") || strings.Contains(lower, "-audio")
+}
+
+func openAIAudioKey() string {
+	if vendor, ok := catalog.Find("openai"); ok {
+		if key, _ := vendor.KeyFromEnv(os.Getenv); key != "" {
+			return key
+		}
+		if key, _ := vendor.KeyFromEnv(secret.Resolve); key != "" {
+			return key
+		}
+	}
+	return cmp.Or(strings.TrimSpace(os.Getenv("OPENAI_API_KEY")), secret.Resolve("OPENAI_API_KEY"))
+}
+
+func openAIAudioBaseURL() string {
+	if vendor, ok := catalog.Find("openai"); ok {
+		if u, err := vendor.BaseURLFromEnv(secret.Resolve); err == nil && strings.TrimSpace(u) != "" {
+			return strings.TrimRight(strings.TrimSpace(u), "/")
+		}
+		if strings.TrimSpace(vendor.BaseURL) != "" {
+			return strings.TrimRight(strings.TrimSpace(vendor.BaseURL), "/")
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("OPENAI_BASE_URL")), "/")
+}
+
+func resolveOpenAIAudioTarget(auth AuthMethod, modelID, displayRef string) (AudioTarget, error) {
+	if auth != "" && auth != AuthAPIKey {
+		return AudioTarget{}, fmt.Errorf("Fast model %q uses unsupported auth %q for voice input", displayRef, auth)
+	}
+	if !isAudioCapableOpenAIModel(modelID) {
+		return AudioTarget{}, fmt.Errorf("Fast model %q does not support audio input", displayRef)
+	}
+	if openAIAudioKey() == "" {
+		return AudioTarget{}, errors.New("OPENAI_API_KEY is not set for OpenAI voice input")
+	}
+	return AudioTarget{
+		Provider: providerKey(OpenAI, AuthAPIKey),
+		ModelID:  modelID,
+		API:      ai.APIOpenAIChat,
+		BaseURL:  openAIAudioBaseURL(),
+		// OpenAI takes bare base64 for input_audio, not a data URI.
+		DataURI: false,
+	}, nil
+}
+
 func isAudioCapableAlibabaModel(modelID string) bool {
 	lower := strings.ToLower(strings.TrimSpace(modelID))
 	if lower == "" {
@@ -142,6 +202,15 @@ func openAIAudioEndpoint(target AudioTarget) (string, map[string]string, error) 
 		}
 		if baseURL == "" {
 			baseURL = alibabaAudioBaseURL()
+		}
+		headers["Authorization"] = "Bearer " + key
+	case OpenAI:
+		key := openAIAudioKey()
+		if key == "" {
+			return "", nil, errors.New("OPENAI_API_KEY is not set")
+		}
+		if baseURL == "" {
+			baseURL = openAIAudioBaseURL()
 		}
 		headers["Authorization"] = "Bearer " + key
 	case CustomProvider:

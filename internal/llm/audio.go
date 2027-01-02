@@ -158,6 +158,8 @@ func ResolveAudioTarget(target ResolvedModel) (AudioTarget, error) {
 		return resolveGoogleAudioTarget(auth, modelID, displayRef)
 	case Alibaba:
 		return resolveAlibabaAudioTarget(auth, modelID, displayRef)
+	case OpenAI:
+		return resolveOpenAIAudioTarget(auth, modelID, displayRef)
 	case CustomProvider:
 		return resolveCustomAudioTarget(auth, modelID, displayRef)
 	default:
@@ -252,6 +254,10 @@ func ResolveFastAudioTarget(cfg *setting.Data) (AudioTarget, error) {
 		return resolveAlibabaAudioTarget("", modelID, slot.Model)
 	case "alibaba:api_key":
 		return resolveAlibabaAudioTarget(AuthAPIKey, modelID, slot.Model)
+	case "openai":
+		return resolveOpenAIAudioTarget("", modelID, slot.Model)
+	case "openai:api_key":
+		return resolveOpenAIAudioTarget(AuthAPIKey, modelID, slot.Model)
 	case "custom":
 		return resolveCustomAudioTarget("", modelID, slot.Model)
 	case "custom:api_key":

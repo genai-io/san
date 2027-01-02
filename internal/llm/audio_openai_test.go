@@ -386,3 +386,124 @@ func TestCompleteOpenAIAudioAlibabaSSEAndCustom(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveOpenAIAudioTargets(t *testing.T) {
+	t.Run("OpenAI accepts audio chat models and rejects text, realtime, transcription and speech models", func(t *testing.T) {
+		isolateAudioTestHome(t)
+		t.Setenv("OPENAI_API_KEY", "sk-openai-test")
+		t.Setenv("OPENAI_BASE_URL", "https://openai.example.test/v1")
+
+		for _, ref := range []string{
+			"openai:api_key/gpt-4o-audio-preview",
+			"openai:api_key/gpt-4o-mini-audio-preview",
+			"openai/gpt-4o-audio-preview",
+		} {
+			cfg := setting.NewData()
+			cfg.Models = map[setting.ModelSlot]setting.ModelConfig{setting.SlotFast: {Model: ref}}
+			target, err := ResolveFastAudioTarget(cfg)
+			if err != nil {
+				t.Fatalf("ResolveFastAudioTarget(%s) failed: %v", ref, err)
+			}
+			if target.API != ai.APIOpenAIChat || target.Provider != "openai:api_key" {
+				t.Fatalf("target(%s) = %+v, want openai:api_key APIOpenAIChat", ref, target)
+			}
+			// OpenAI takes bare base64 for input_audio, not a data URI.
+			if target.DataURI {
+				t.Fatalf("target(%s) uses a data URI, want bare base64", ref)
+			}
+			if target.BaseURL != "https://openai.example.test/v1" {
+				t.Fatalf("target(%s).BaseURL = %q, want OPENAI_BASE_URL", ref, target.BaseURL)
+			}
+		}
+
+		for _, ref := range []string{
+			"openai:api_key/gpt-4o-mini",
+			"openai:api_key/gpt-4o-realtime-preview",
+			"openai:api_key/gpt-4o-mini-tts",
+			"openai:api_key/gpt-4o-transcribe",
+			"openai:api_key/whisper-1",
+		} {
+			cfg := setting.NewData()
+			cfg.Models = map[setting.ModelSlot]setting.ModelConfig{setting.SlotFast: {Model: ref}}
+			if SupportsFastVoice(cfg) {
+				t.Fatalf("expected %s not to support HTTP voice input", ref)
+			}
+		}
+
+		t.Setenv("OPENAI_API_KEY", "")
+		cfg := setting.NewData()
+		cfg.Models = map[setting.ModelSlot]setting.ModelConfig{
+			setting.SlotFast: {Model: "openai:api_key/gpt-4o-audio-preview"},
+		}
+		if SupportsFastVoice(cfg) {
+			t.Fatal("missing OPENAI_API_KEY must not advertise OpenAI voice")
+		}
+	})
+}
+
+func TestCompleteOpenAIAudioOpenAI(t *testing.T) {
+	wav := []byte("RIFFxxxxWAVEfmt payload")
+	wantB64 := base64.StdEncoding.EncodeToString(wav)
+
+	isolateAudioTestHome(t)
+	t.Setenv("OPENAI_API_KEY", "sk-openai-123")
+	t.Setenv("OPENAI_BASE_URL", "https://openai.example.test/v1")
+
+	origClient := audioHTTPClient
+	t.Cleanup(func() { audioHTTPClient = origClient })
+
+	var gotURL, gotAuth string
+	var gotBody map[string]any
+	audioHTTPClient = &http.Client{
+		Transport: audioRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			gotURL = req.URL.String()
+			gotAuth = req.Header.Get("Authorization")
+			raw, _ := io.ReadAll(req.Body)
+			_ = json.Unmarshal(raw, &gotBody)
+			sse := strings.Join([]string{
+				`data: {"choices":[{"delta":{"content":"check the build"}}]}`,
+				`data: {"choices":[],"usage":{"prompt_tokens":90,"completion_tokens":6}}`,
+				`data: [DONE]`,
+				"",
+			}, "\n")
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}, nil
+		}),
+	}
+
+	target, err := ResolveAudioTarget(ResolvedModel{
+		ProviderID: OpenAI,
+		AuthMethod: AuthAPIKey,
+		ModelID:    "gpt-4o-audio-preview",
+	})
+	if err != nil {
+		t.Fatalf("ResolveAudioTarget: %v", err)
+	}
+	res, err := CompleteAudioPromptWithTarget(context.Background(), target, "", "user prompt", wav, "audio/wav", 256, nil)
+	if err != nil {
+		t.Fatalf("CompleteAudioPromptWithTarget: %v", err)
+	}
+	if gotAuth != "Bearer sk-openai-123" || gotURL != "https://openai.example.test/v1/chat/completions" {
+		t.Fatalf("unexpected request url=%q auth=%q", gotURL, gotAuth)
+	}
+	if gotBody["stream"] != true {
+		t.Fatalf("expected stream=true, got %+v", gotBody)
+	}
+	if modalities, ok := gotBody["modalities"].([]any); !ok || len(modalities) != 1 || modalities[0] != "text" {
+		t.Fatalf("expected modalities [text], got %+v", gotBody["modalities"])
+	}
+	msgs, _ := gotBody["messages"].([]any)
+	userMsg, _ := msgs[0].(map[string]any)
+	parts, _ := userMsg["content"].([]any)
+	audioPart, _ := parts[0].(map[string]any)
+	ia, _ := audioPart["input_audio"].(map[string]any)
+	if ia["data"] != wantB64 || ia["format"] != "wav" {
+		t.Fatalf("unexpected input_audio payload: %+v", ia)
+	}
+	if res.Text != "check the build" {
+		t.Fatalf("res.Text = %q", res.Text)
+	}
+}
