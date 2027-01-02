@@ -384,16 +384,24 @@ func TestMCPPanelEnvHeadersAndEdit(t *testing.T) {
 		t.Fatalf("HandlePaste in Detail view mutated search query: %q", string(panel.query))
 	}
 
-	// Ctrl+E from Detail view opens pre-filled Edit form; Esc cancels edit back to Servers without closing.
+	// Ctrl+E from Detail view opens pre-filled Edit form with breadcrumb (no tab strip) and identical card height;
+	// Esc cancels edit back to Servers without closing.
 	panel.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: 'e', Mod: term.ModCtrl})
 	if !panel.IsEditing() || panel.ActiveTab() != 1 {
 		t.Fatalf("expected editing mode on Add tab, editing=%v tab=%d", panel.IsEditing(), panel.ActiveTab())
 	}
-	editOut := ansi.Strip(strings.Join(panel.Render(ctx, 100), "\n"))
-	for _, want := range []string{"edit api", "Authorization: Bearer super-secret", "X-Org: acme", "Save & Reconnect"} {
+	editRows := panel.Render(ctx, 100)
+	if len(editRows) != len(serversRows) {
+		t.Fatalf("Edit height mismatch: got %d, want %d", len(editRows), len(serversRows))
+	}
+	editOut := ansi.Strip(strings.Join(editRows, "\n"))
+	for _, want := range []string{"MCP Servers  ›  edit api", "● http", "HEADERS (2)", "Authorization: Bearer super-secret", "X-Org: acme", "● local", ".san/mcp.local.json", "Save & Reconnect"} {
 		if !strings.Contains(editOut, want) {
 			t.Fatalf("Edit form missing %q:\n%s", want, editOut)
 		}
+	}
+	if strings.Contains(editOut, "SERVERS") {
+		t.Fatalf("Edit breadcrumb view should hide tab strip:\n%s", editOut)
 	}
 	panel.HandleKey(term.KeyEvent{Code: term.KeyEscape})
 	if cancelled || panel.IsEditing() || panel.ActiveTab() != 0 {

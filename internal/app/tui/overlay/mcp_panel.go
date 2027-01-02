@@ -96,13 +96,13 @@ const (
 )
 
 var (
-	mcpPanelTabs      = []string{"Servers", "Add"}
-	mcpAddTransports  = []string{"stdio", "http", "sse"}
-	mcpAddScopes      = []string{"project", "local", "user"}
-	mcpAddScopeLabels = map[string]string{
-		"project": "project (.san/mcp.json)",
-		"local":   "local (.san/mcp.local.json)",
-		"user":    "user (~/.san/mcp.json)",
+	mcpPanelTabs     = []string{"Servers", "Add"}
+	mcpAddTransports = []string{"stdio", "http", "sse"}
+	mcpAddScopes     = []string{"project", "local", "user"}
+	mcpAddScopePaths = map[string]string{
+		"project": ".san/mcp.json",
+		"local":   ".san/mcp.local.json",
+		"user":    "~/.san/mcp.json",
 	}
 )
 
@@ -128,6 +128,7 @@ type MCPPanel struct {
 
 	addSel       int
 	addScroll    int
+	addRowMap    []int // visible row index -> selectable form field index (-1 for headers/spacers)
 	addName      []rune
 	addTransport int
 	addCommand   []rune
@@ -191,6 +192,7 @@ func (p *MCPPanel) resetAddForm() {
 	p.editingScope = ""
 	p.addSel = 0
 	p.addScroll = 0
+	p.addRowMap = nil
 	p.addName = nil
 	p.addTransport = 0
 	p.addCommand = nil
@@ -1154,8 +1156,8 @@ func (p *MCPPanel) HandleMouse(e term.MouseEvent) tui.MouseResult {
 				return tui.MouseResult{Handled: true}
 			}
 		}
-		if p.activeTab == 1 && rel >= 0 && rel < p.visibleRows {
-			idx := p.addScroll + rel
+		if p.activeTab == 1 && rel >= 0 && rel < len(p.addRowMap) {
+			idx := p.addRowMap[rel]
 			if idx >= 0 && idx < p.addRowCount() {
 				if p.addSel == idx {
 					kind, _ := p.addRowKind(idx)
@@ -1185,6 +1187,11 @@ func (p *MCPPanel) Render(ctx tui.RenderContext, width int) []string {
 			p.tabSpans = nil
 			p.tabRowY = -1
 			return p.renderDetailView(ctx, cols, innerW, th, srv)
+		}
+		if p.activeTab == 1 && p.editingName != "" {
+			p.tabSpans = nil
+			p.tabRowY = -1
+			return p.renderAddTab(ctx, cols, innerW, th)
 		}
 		_, p.tabSpans = layoutTabStrip(th, mcpPanelTabs, p.activeTab, innerW)
 		p.tabRowY = cardTabRowY
@@ -1404,13 +1411,13 @@ func (p *MCPPanel) renderServersTab(ctx tui.RenderContext, cols, innerW int, th 
 }
 
 func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *theme.Theme) []string {
-	p.firstRowY = CardBodyStartY(true, false)
+	editing := p.editingName != ""
+	p.firstRowY = CardBodyStartY(!editing, false)
 
 	transport := mcpAddTransports[p.addTransport]
 	scopeKey := mcpAddScopes[p.addScope]
-	scopeLabel := mcpAddScopeLabels[scopeKey]
+	scopePath := mcpAddScopePaths[scopeKey]
 	kvRows := *p.addKVRows()
-	editing := p.editingName != ""
 
 	var line1, line2 string
 	kind, _ := p.addRowKind(p.addSel)
@@ -1419,7 +1426,7 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		line1 = "Unique server identifier used in mcp.json and mcp__<name>__* tool names."
 		line2 = "Example: github, filesystem, linear"
 	case mcpAddKindTransport:
-		line1 = "Transport protocol used to talk to the MCP server (←/→ to switch)."
+		line1 = "Transport protocol used to talk to the MCP server (←/→ or Space to switch)."
 		line2 = "stdio runs a local subprocess; http / sse connects to a remote endpoint."
 	case mcpAddKindTarget:
 		if transport == "stdio" {
@@ -1438,21 +1445,26 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 			line2 = "Enter adds another row · Backspace on empty removes · paste multi-line Key: Value"
 		}
 	case mcpAddKindScope:
-		line1 = "Where to save this server configuration (←/→ to switch)."
+		line1 = "Where to save this server configuration (←/→ or Space to switch)."
 		line2 = "project: .san/mcp.json (shared) · local: .san/mcp.local.json (git-ignored) · user: ~/.san/mcp.json"
 	case mcpAddKindSubmit:
 		if editing {
 			line1 = "Save the updated server configuration and reconnect immediately."
+			line2 = "Press Enter (or Ctrl+S from any field) to save & reconnect."
 		} else {
 			line1 = "Save the server configuration and connect immediately."
+			line2 = "Press Enter (or Ctrl+S from any field) to save & connect."
 		}
-		line2 = "Press Enter (or Ctrl+S from any field) to save & connect."
 	}
 	footer := buildMCPDetailFooter(th, line1, line2, false, innerW)
 
-	// Match Servers tab's exact outer card height (+1 body row compensates for no search bar).
+	// Match Servers tab's exact outer card height:
+	// Add tab has no search bar (+1 row); Edit view hides tab strip + search bar (+3 rows).
 	serversBudget := CardBodyHeightFor(ctx.Viewport.Height, mcpCardMaxHeightPct, mcpCardMaxBodyRows, true, true)
 	addBudget := serversBudget + 1
+	if editing {
+		addBudget = serversBudget + 3
+	}
 	footerNeed := len(footer)
 	if footerNeed > 0 {
 		footerNeed++
@@ -1461,20 +1473,20 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 
 	targetLabel := "Command"
 	targetPlaceholder := "npx -y @modelcontextprotocol/server-filesystem ."
-	kvLabel := "Env"
+	kvHeading := "ENVIRONMENT"
 	kvPlaceholder := "KEY=value (optional · Enter adds another)"
 	if transport != "stdio" {
 		targetLabel = "URL"
 		targetPlaceholder = "https://api.githubcopilot.com/mcp/"
-		kvLabel = "Headers"
-		kvPlaceholder = "Authorization: Bearer … (optional · Enter adds another)"
+		kvHeading = "HEADERS"
+		kvPlaceholder = "Authorization: Bearer ${TOKEN} (optional · Enter adds another)"
 	}
 
-	const labelW = 13
+	const labelW = 11
 	renderTextField := func(idx int, label, val, placeholder string) string {
 		isSel := p.addSel == idx
 		lbl := ansi.PadRight(label, labelW)
-		valBudget := max(8, innerW-2-labelW-4-1)
+		valBudget := max(8, innerW-2-labelW-3-1)
 		if isSel {
 			spans := []surfaceSpan{
 				{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
@@ -1484,17 +1496,17 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 			if val == "" {
 				if p.focused {
 					spans = append(spans,
-						surfaceSpan{text: "   ", style: th.Style()},
+						surfaceSpan{text: "  ", style: th.Style()},
 						surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
 					)
 				} else {
-					spans = append(spans, surfaceSpan{text: "    ", style: th.Style()})
+					spans = append(spans, surfaceSpan{text: "   ", style: th.Style()})
 				}
 				spans = append(spans, surfaceSpan{text: ansi.Truncate(placeholder, valBudget, "…"), style: th.Style().Fg(th.Dim).Italic()})
 			} else {
 				shown := clipInputTail(val, max(1, valBudget-1))
 				spans = append(spans,
-					surfaceSpan{text: "    ", style: th.Style()},
+					surfaceSpan{text: "   ", style: th.Style()},
 					surfaceSpan{text: shown, style: th.Style().Fg(th.TextBright)},
 				)
 				if p.focused {
@@ -1509,26 +1521,133 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		} else {
 			valStyled = th.Fg(th.Text, ansi.Truncate(val, valBudget, "…"))
 		}
-		return ansi.Truncate("  "+th.Fg(th.Muted, lbl)+"    "+valStyled, innerW, "…")
+		return ansi.Truncate("  "+th.Fg(th.Muted, lbl)+"   "+valStyled, innerW, "…")
 	}
 
-	renderSelectorField := func(idx int, label, val string) string {
+	renderRadioField := func(idx int, label string, options []string, active int, rightMeta string) string {
 		isSel := p.addSel == idx
 		lbl := ansi.PadRight(label, labelW)
-		valText := ansi.Truncate(val, max(10, innerW-2-labelW-8), "…")
 		if isSel {
-			return renderSurfaceRow(th, innerW,
-				surfaceSpan{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
-				surfaceSpan{text: " ", style: th.Style()},
-				surfaceSpan{text: lbl, style: th.Style().Fg(th.TextBright).Bold()},
-				surfaceSpan{text: "  ", style: th.Style()},
-				surfaceSpan{text: "‹ ", style: th.Style().Fg(th.Focus)},
-				surfaceSpan{text: valText, style: th.Style().Fg(th.TextBright).Bold()},
-				surfaceSpan{text: " ›", style: th.Style().Fg(th.Focus)},
-			)
+			spans := []surfaceSpan{
+				{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+				{text: " ", style: th.Style()},
+				{text: lbl, style: th.Style().Fg(th.TextBright).Bold()},
+				{text: "   ", style: th.Style()},
+			}
+			usedW := 2 + labelW + 3
+			for i, opt := range options {
+				if i > 0 {
+					spans = append(spans, surfaceSpan{text: "   ", style: th.Style()})
+					usedW += 3
+				}
+				if i == active {
+					spans = append(spans,
+						surfaceSpan{text: "●", style: th.Style().Fg(th.Focus).Bold()},
+						surfaceSpan{text: " ", style: th.Style()},
+						surfaceSpan{text: opt, style: th.Style().Fg(th.TextBright).Bold()},
+					)
+				} else {
+					spans = append(spans,
+						surfaceSpan{text: "○", style: th.Style().Fg(th.Dim)},
+						surfaceSpan{text: " ", style: th.Style()},
+						surfaceSpan{text: opt, style: th.Style().Fg(th.Muted)},
+					)
+				}
+				usedW += 2 + ansi.Width(opt)
+			}
+			if rightMeta != "" && innerW-usedW-3 >= ansi.Width(rightMeta) {
+				gap := max(2, innerW-usedW-ansi.Width(rightMeta)-1)
+				spans = append(spans,
+					surfaceSpan{text: strings.Repeat(" ", gap), style: th.Style()},
+					surfaceSpan{text: rightMeta, style: th.Style().Fg(th.Muted)},
+					surfaceSpan{text: " ", style: th.Style()},
+				)
+			}
+			return renderSurfaceRow(th, innerW, spans...)
 		}
-		return ansi.Truncate("  "+th.Fg(th.Muted, lbl)+"    "+th.Fg(th.Text, valText), innerW, "…")
+
+		var optBuf strings.Builder
+		usedW := 2 + labelW + 3
+		for i, opt := range options {
+			if i > 0 {
+				optBuf.WriteString("   ")
+				usedW += 3
+			}
+			if i == active {
+				optBuf.WriteString(th.Style().Fg(th.Focus).Bold().Render("●") + " " + th.Fg(th.Text, opt))
+			} else {
+				optBuf.WriteString(th.Fg(th.Dim, "○ "+opt))
+			}
+			usedW += 2 + ansi.Width(opt)
+		}
+		line := "  " + th.Fg(th.Muted, lbl) + "   " + optBuf.String()
+		if rightMeta != "" && innerW-usedW-3 >= ansi.Width(rightMeta) {
+			gap := max(2, innerW-usedW-ansi.Width(rightMeta)-1)
+			line += strings.Repeat(" ", gap) + th.Fg(th.Dim, rightMeta) + " "
+		}
+		return ansi.Truncate(line, innerW, "…")
 	}
+
+	renderKVRow := func(idx int, val, placeholder string) string {
+		isSel := p.addSel == idx
+		// Prefix: "  " (or "▎ ") + "  •  " = 7 cols.
+		valBudget := max(10, innerW-8)
+		if isSel {
+			spans := []surfaceSpan{
+				{text: "▎", style: th.Style().Fg(th.Focus).Bold()},
+				{text: "   ", style: th.Style()},
+				{text: "•", style: th.Style().Fg(th.Focus).Bold()},
+			}
+			if val == "" {
+				if p.focused {
+					spans = append(spans,
+						surfaceSpan{text: " ", style: th.Style()},
+						surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")},
+					)
+				} else {
+					spans = append(spans, surfaceSpan{text: "  ", style: th.Style()})
+				}
+				spans = append(spans, surfaceSpan{text: ansi.Truncate(placeholder, valBudget, "…"), style: th.Style().Fg(th.Dim).Italic()})
+			} else {
+				shown := clipInputTail(val, max(1, valBudget-1))
+				spans = append(spans,
+					surfaceSpan{text: "  ", style: th.Style()},
+					surfaceSpan{text: shown, style: th.Style().Fg(th.TextBright)},
+				)
+				if p.focused {
+					spans = append(spans, surfaceSpan{rawSeq: ansi.CursorMarker + ansi.SoftCursor(" ")})
+				}
+			}
+			return renderSurfaceRow(th, innerW, spans...)
+		}
+		dot := th.Fg(th.Dim, "•")
+		var valStyled string
+		if val == "" {
+			valStyled = th.Style().Fg(th.Dim).Italic().Render(ansi.Truncate(placeholder, valBudget, "…"))
+		} else {
+			dot = th.Fg(th.Muted, "•")
+			valStyled = th.Fg(th.Text, ansi.Truncate(val, valBudget, "…"))
+		}
+		return ansi.Truncate("    "+dot+"  "+valStyled, innerW, "…")
+	}
+
+	filledKV := 0
+	for _, r := range kvRows {
+		if strings.TrimSpace(string(r)) != "" {
+			filledKV++
+		}
+	}
+	kvHeaderLeft := kvHeading
+	if filledKV > 0 {
+		kvHeaderLeft = fmt.Sprintf("%s (%d)", kvHeading, filledKV)
+	}
+	kvHeaderRight := "optional · ${VAR}"
+	kvHeaderGap := innerW - 2 - ansi.Width(kvHeaderLeft) - ansi.Width(kvHeaderRight) - 1
+	kvHeaderLine := "  " + th.Style().Fg(th.Muted).Bold().Render(kvHeaderLeft)
+	if kvHeaderGap >= 2 {
+		kvHeaderLine += strings.Repeat(" ", kvHeaderGap) + th.Fg(th.Dim, kvHeaderRight) + " "
+	}
+	kvHeaderLine = ansi.Truncate(kvHeaderLine, innerW, "…")
 
 	submitIdx := p.addSubmitIdx()
 	submitLabel := "+ Save & Connect"
@@ -1546,61 +1665,75 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		submitRow = "  " + th.Style().Fg(th.Focus).Render(submitLabel)
 	}
 
-	allRows := make([]string, 0, 5+len(kvRows))
+	type formRow struct {
+		text     string
+		fieldIdx int // -1 for section headers and spacers
+		isHeader bool
+	}
+
+	allRows := make([]formRow, 0, 10+len(kvRows))
 	allRows = append(allRows,
-		renderTextField(0, "Name", string(p.addName), "e.g. github, filesystem"),
-		renderSelectorField(1, "Transport", transport),
-		renderTextField(2, targetLabel, string(*p.addTargetBuf()), targetPlaceholder),
+		formRow{text: renderTextField(0, "Name", string(p.addName), "e.g. github, filesystem"), fieldIdx: 0},
+		formRow{text: renderRadioField(1, "Transport", mcpAddTransports, p.addTransport, ""), fieldIdx: 1},
+		formRow{text: renderTextField(2, targetLabel, string(*p.addTargetBuf()), targetPlaceholder), fieldIdx: 2},
+		formRow{text: "", fieldIdx: -1},
+		formRow{text: kvHeaderLine, fieldIdx: -1, isHeader: true},
 	)
 	for i, row := range kvRows {
-		lbl := kvLabel
 		ph := kvPlaceholder
 		if i > 0 {
-			lbl = "  ↳"
 			if transport == "stdio" {
 				ph = "KEY=value (Backspace to remove)"
 			} else {
 				ph = "Key: Value (Backspace to remove)"
 			}
 		}
-		allRows = append(allRows, renderTextField(3+i, lbl, string(row), ph))
+		allRows = append(allRows, formRow{text: renderKVRow(3+i, string(row), ph), fieldIdx: 3 + i})
 	}
 	allRows = append(allRows,
-		renderSelectorField(3+len(kvRows), "Scope", scopeLabel),
-		submitRow,
+		formRow{text: "", fieldIdx: -1},
+		formRow{text: renderRadioField(3+len(kvRows), "Scope", mcpAddScopes, p.addScope, scopePath), fieldIdx: 3 + len(kvRows)},
+		formRow{text: "", fieldIdx: -1},
+		formRow{text: submitRow, fieldIdx: submitIdx},
 	)
 
-	if len(allRows) > addBodyHeight {
-		if p.addSel < p.addScroll {
-			p.addScroll = p.addSel
+	selRowIdx := -1
+	for idx, r := range allRows {
+		if r.fieldIdx == p.addSel {
+			selRowIdx = idx
+			break
 		}
-		if p.addSel >= p.addScroll+addBodyHeight {
-			p.addScroll = p.addSel - addBodyHeight + 1
+	}
+	if len(allRows) > addBodyHeight {
+		if selRowIdx >= 0 {
+			topTarget := selRowIdx
+			if topTarget > 0 && allRows[topTarget-1].isHeader {
+				topTarget--
+			}
+			if topTarget < p.addScroll {
+				p.addScroll = topTarget
+			}
+			if selRowIdx >= p.addScroll+addBodyHeight {
+				p.addScroll = selRowIdx - addBodyHeight + 1
+			}
 		}
 		maxScroll := max(0, len(allRows)-addBodyHeight)
-		if p.addScroll > maxScroll {
-			p.addScroll = maxScroll
-		}
+		p.addScroll = max(0, min(p.addScroll, maxScroll))
 	} else {
 		p.addScroll = 0
 	}
 	end := min(len(allRows), p.addScroll+addBodyHeight)
 	p.visibleRows = end - p.addScroll
-	body := allRows[p.addScroll:end]
-
-	tagline := "add server to mcp.json"
-	hints := "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Tab Servers · Esc close"
-	if editing {
-		tagline = "edit " + p.editingName
-		hints = "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Esc cancel edit"
+	body := make([]string, 0, p.visibleRows)
+	p.addRowMap = make([]int, 0, p.visibleRows)
+	for i := p.addScroll; i < end; i++ {
+		body = append(body, allRows[i].text)
+		p.addRowMap = append(p.addRowMap, allRows[i].fieldIdx)
 	}
 
-	return RenderCard(ctx, cols, CardFrame{
+	frame := CardFrame{
 		Glyph:         "⬡",
 		Title:         "MCP Servers",
-		Tagline:       tagline,
-		Tabs:          mcpPanelTabs,
-		ActiveTab:     1,
 		Focused:       p.focused,
 		Body:          body,
 		MinBodyHeight: addBodyHeight,
@@ -1608,8 +1741,18 @@ func (p *MCPPanel) renderAddTab(ctx tui.RenderContext, cols, innerW int, th *the
 		Footer:        footer,
 		Toast:         p.statusText,
 		ToastErr:      p.statusErr,
-		Hints:         hints,
-	})
+	}
+	if editing {
+		frame.Breadcrumb = "edit " + p.editingName
+		frame.Hints = "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Esc cancel edit"
+	} else {
+		frame.Tagline = "add server to mcp.json"
+		frame.Tabs = mcpPanelTabs
+		frame.ActiveTab = 1
+		frame.Hints = "↑/↓ field · ←/→ switch · Enter next/add · Ctrl+S save · Tab Servers · Esc close"
+	}
+
+	return RenderCard(ctx, cols, frame)
 }
 
 func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th *theme.Theme, srv MCPServerEntry) []string {
@@ -1774,14 +1917,14 @@ func (p *MCPPanel) renderDetailView(ctx tui.RenderContext, cols, innerW int, th 
 
 	var configMetaParts []string
 	if envKeys := sortedMapKeys(srv.Env); len(envKeys) > 0 {
-		configMetaParts = append(configMetaParts, "Env: "+strings.Join(envKeys, ", "))
+		configMetaParts = append(configMetaParts, th.Fg(th.Muted, "Env: ")+th.Fg(th.Dim, strings.Join(envKeys, ", ")))
 	}
 	if headerKeys := sortedMapKeys(srv.Headers); len(headerKeys) > 0 {
-		configMetaParts = append(configMetaParts, "Headers: "+strings.Join(headerKeys, ", "))
+		configMetaParts = append(configMetaParts, th.Fg(th.Muted, "Headers: ")+th.Fg(th.Dim, strings.Join(headerKeys, ", ")))
 	}
 	headerLines := []string{summaryLine}
 	if len(configMetaParts) > 0 {
-		metaLine := "  " + th.Fg(th.Dim, strings.Join(configMetaParts, "  ·  "))
+		metaLine := "  " + strings.Join(configMetaParts, th.Fg(th.Dim, "  ·  "))
 		headerLines = append(headerLines, ansi.Truncate(metaLine, innerW, "…"))
 	}
 	headerLines = append(headerLines, "")
